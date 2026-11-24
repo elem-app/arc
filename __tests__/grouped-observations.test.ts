@@ -1,4 +1,13 @@
 import { describe, expect, it } from "vitest";
+import {
+  CONTEXTS,
+  enter,
+  IMPORT,
+  programInContext,
+  runtimeFor,
+  SOURCE,
+  type Context,
+} from "./context-helpers.js";
 
 import { parse } from "../src/parser/index.js";
 import type {
@@ -16,29 +25,12 @@ import {
   progressBrief,
   progressTerminal,
   rootTraversal,
-  TestRuntime as Runtime,
   settleTransitions,
   startRun,
   startTrigger,
   traversalByRef,
 } from "./helpers.js";
 
-const CONTEXTS = [
-  "action",
-  "trigger",
-  "guard",
-  "effects",
-  "instruction resolveWhen",
-  "instruction deflectWhen",
-  "enterLoop resolveWhen",
-  "catchDeflection",
-  "catchInterruption",
-  "invoke",
-  "map",
-  "owned child",
-  "imported arc",
-] as const;
-type Context = (typeof CONTEXTS)[number];
 type Mode = "observe" | "observeOrAsk";
 const HOOKS_WITHOUT_ASK = new Set<Context>([
   "trigger",
@@ -49,70 +41,14 @@ const HOOKS_WITHOUT_ASK = new Set<Context>([
   "enterLoop resolveWhen",
 ]);
 const DECLARATIONS = "let name = Str(); let age = Num(); let receipt = Str();";
-const SOURCE = "group-context";
-const IMPORT = "group-library";
 
 function contextSource(context: Context, mode: Mode) {
   const group = `$${mode}({ name, age }); receipt.$set(\`\${name}:\${age}\`);`;
-  let body: string;
-  switch (context) {
-    case "trigger":
-      body = `this.trigger = () => { ${group} return name == "Ada" && age == 37; };`;
-      break;
-    case "guard":
-      body = `this.guard = () => { ${group} };`;
-      break;
-    case "effects":
-      body = `this.effects = () => { ${group} };`;
-      break;
-    case "instruction resolveWhen":
-      body = `$instructLoop("apply", { resolveWhen: () => { ${group} return name == "Ada" && age == 37; } });`;
-      break;
-    case "instruction deflectWhen":
-      body = `$instruct("apply", { deflectWhen: () => { ${group} return name != "Ada" || age != 37; } });`;
-      break;
-    case "enterLoop resolveWhen":
-      body = `$enterLoop(Child, { resolveWhen: () => { ${group} return name == "Ada" && age == 37; } }); function Child() {}`;
-      break;
-    case "catchDeflection":
-      body = `let waiting = Bool(); this.catchDeflection = () => { ${group} return false; }; $observeOrAsk(waiting);`;
-      break;
-    case "catchInterruption":
-      body = `this.${context} = () => { ${group} return true; }; $instruct("finish");`;
-      break;
-    case "invoke":
-      body = `invoke(() => { ${group} });`;
-      break;
-    case "map":
-      body = `let items = Array(Str()); items.$set(["member"]); items.$map(() => { ${group} });`;
-      break;
-    default:
-      body = group;
-  }
-  const subject = `${DECLARATIONS} ${body}`;
-  if (context === "owned child" || context === "guard")
-    return {
-      main: `"arc"; function Main() { $enter(Child); function Child() { ${subject} } }`,
-    };
-  if (context === "imported arc")
-    return {
-      main: `"arc"; import { Work } from "${IMPORT}"; function Main() { $enter(Work); }`,
-      library: `"arc"; function Work() { ${subject} }`,
-    };
-  return { main: `"arc"; function Main() { ${subject} }` };
-}
-
-function runtimeFor(source: ReturnType<typeof contextSource>) {
-  const runtime = new Runtime().add(SOURCE, parse(source.main));
-  if (source.library) runtime.add(IMPORT, parse(source.library));
-  return runtime.init();
-}
-
-function enter(runtime: Runtime) {
-  return settleTransitions(
-    runtime,
-    runtime.enterArc(arc(SOURCE, "Main"), EMPTY_DIALOG),
-    EMPTY_DIALOG,
+  return programInContext(
+    context,
+    DECLARATIONS,
+    group,
+    'name == "Ada" && age == 37',
   );
 }
 

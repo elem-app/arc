@@ -91,6 +91,10 @@ function Main() {
   let score = RangedInt(1, 10);
   let cursor = Dialog.Cursor();
   let log = Artifact("research-log.md");
+  let n = Num();
+  let items = Array(Num());
+  let record = Struct({ ok: Bool() });
+  let choice = Union([Num(), Str()]);
 }
 `);
 
@@ -103,6 +107,10 @@ function Main() {
         { name: "score", type: "number" },
         { name: "cursor", type: "dialogCursor" },
         { name: "log", type: "artifact" },
+        { name: "n", type: "number" },
+        { name: "items", type: "array" },
+        { name: "record", type: "struct" },
+        { name: "choice", type: "union" },
       ]);
     });
 
@@ -1311,7 +1319,7 @@ function Main() {
   });
 
   describe("cell.artifact", () => {
-    it("parses Artifact as a non-observable local cell", () => {
+    it("parses an Artifact cell with a path initializer", () => {
       const document = parse(`
 "arc";
 function Main() {
@@ -1433,28 +1441,131 @@ function Bad() {
       ).toThrow(/ARTIFACT_IN_TRIGGER/);
     });
 
-    it("rejects observing artifact cells", () => {
-      expect(() =>
-        parse(`
-"arc";
+    it.each(["observe", "observeOrAsk"])(
+      "retries an invalid Artifact report through $%s and renders the corrected path",
+      (method) => {
+        const document = parse(`"arc"; function Main() {
+        let directory = Artifact("./reports/q3.md", { observing: "Which directory?" });
+        $${method}(directory);
+        $instruct(\`List \${directory}\`);
+      }`);
+        const runtime = new Runtime()
+          .add("observed-directory", document)
+          .init();
+        const first = actionProgress(
+          runtime.enterArc(arc("observed-directory", "Main"), EMPTY_DIALOG),
+        );
+        const item = singleObservations(first)[0]!;
+        expect(item).toMatchObject({
+          question: "Which directory?",
+          meta: { type: "artifact" },
+          currentValue: { $path: "./reports/q3.md" },
+        });
+        let pending = first;
+        for (const value of [
+          "bad",
+          { $path: ".", extra: true },
+          { $path: "" },
+          { $path: "/absolute" },
+          { $path: "../outside" },
+        ]) {
+          pending = progressBrief(runtime, pending, {
+            move: "proceed",
+            observations: { [item.id]: { status: "resolved", value } },
+          });
+          expect(pending.issues).toContainEqual(
+            expect.objectContaining({
+              kind: "invalid-item",
+              briefId: item.id,
+              reasonCode: "observation-type",
+            }),
+          );
+          expect(singleObservations(pending)[0]).toMatchObject({
+            id: item.id,
+            currentValue: { $path: "./reports/q3.md" },
+          });
+        }
+        const done = progressBrief(runtime, pending, {
+          move: "proceed",
+          observations: {
+            [item.id]: { status: "resolved", value: { $path: "." } },
+          },
+        });
+        expect(rootTraversal(done).cells.directory).toEqual({ $path: "." });
+        expect(done.instructions[0]?.text).toContainEqual({
+          kind: "artifact",
+          path: ".",
+        });
+      },
+    );
 
-function Main() {
-  let log = Artifact("log.md");
-  $observe(log);
-}
-`),
-      ).toThrow(/observe\(\) requires an observable cell/);
+    it("observes configured Artifact fields and array elements in a complete record", () => {
+      const doc = parse(`"arc"; function Main() {
+        let record = Struct({ path: Artifact({ observing: "Which path?" }), copies: Array(Artifact({ observing: "Which copies?" })) });
+        $observe(record, "Which record?");
+        $instruct(\`Selected \${record.path}\`);
+      }`);
+      const runtime = new Runtime()
+        .add("artifact-record", JSON.parse(JSON.stringify(doc)))
+        .init();
+      const first = actionProgress(
+        runtime.enterArc(arc("artifact-record", "Main"), EMPTY_DIALOG),
+      );
+      const item = singleObservations(first)[0]!;
+      expect(item).toMatchObject({
+        question: "Which record?",
+        meta: {
+          type: "struct",
+          fields: {
+            path: { question: "Which path?", meta: { type: "artifact" } },
+            copies: {
+              question: "Which copies?",
+              meta: { type: "array", element: { type: "artifact" } },
+            },
+          },
+        },
+      });
+      const next = progressBrief(runtime, first, {
+        move: "proceed",
+        observations: {
+          [item.id]: {
+            status: "resolved",
+            value: { path: { $path: "." }, copies: [{ $path: "./a" }] },
+          },
+        },
+      });
+      expect(next.instructions[0]?.text).toContainEqual({
+        kind: "artifact",
+        path: ".",
+      });
+    });
 
-      expect(() =>
-        parse(`
-"arc";
-
-function Main() {
-  let log = Artifact("log.md");
-  $observeOrAsk(log);
-}
-`),
-      ).toThrow(/observeOrAsk\(\) requires an observable cell/);
+    it("validates the inherited questions actually emitted by trigger observations", () => {
+      const source = (statement: string) => `"arc"; function Main() {
+        let file = Artifact({ observing: "Which file?" });
+        let ready = Bool({ observing: \`Reviewed \${file}?\` });
+        let records = Array(Struct({ nested: Struct({ ready: Bool({ observing: \`Reviewed \${file}?\` }) }) }));
+        this.trigger = () => { ${statement} return true; };
+        $observe(ready);
+      }`;
+      for (const statement of [
+        "$observe(ready);",
+        "$observe({ ready, file });",
+        '$observe(records, "Which records?");',
+      ]) {
+        expect(() => parse(source(statement))).toThrow(/ARTIFACT_IN_TRIGGER/);
+      }
+      const doc = parse(
+        source('$observe(file); $observe(ready, "Reviewed?");'),
+      );
+      const raw = JSON.parse(JSON.stringify(doc)) as typeof doc;
+      const observation = raw.roots[0]!.trigger![1]!;
+      if (observation.kind !== "observe")
+        throw new Error("expected observation");
+      delete observation.question;
+      expect(validate(raw)).toContainEqual(
+        expect.objectContaining({ code: "ARTIFACT_IN_TRIGGER" }),
+      );
     });
 
     it("preserves entity and artifact references in host-facing semantic text", () => {
@@ -1875,15 +1986,7 @@ function Main() {
     });
 
     it("rejects invalid artifact paths", () => {
-      for (const path of [
-        "",
-        "/absolute.md",
-        ".",
-        "..",
-        "./x.md",
-        "x/./y.md",
-        "x/../y.md",
-      ]) {
+      for (const path of ["", "/absolute.md", "..", "x/../y.md"]) {
         expect(() =>
           parse(`
 "arc";
@@ -1935,13 +2038,13 @@ function Main(args = { slug: Str() }) {
         runtime.enterArc(
           arc("dynamic-artifact-path-arc", "Main"),
           EMPTY_DIALOG,
-          { args: { slug: "pricing" } },
+          { args: { slug: "./pricing" } },
         ),
       );
 
       expect(brief.instructions[0]?.text).toEqual([
         { kind: "text", value: "Update " },
-        { kind: "artifact", path: "notes/pricing.md" },
+        { kind: "artifact", path: "notes/./pricing.md" },
         { kind: "text", value: "." },
       ]);
     });
@@ -2050,7 +2153,7 @@ function Main() {
       );
       expect(terminal.issues[0]).toMatchObject({
         reasonCode: "invalid-artifact-path",
-        reason: expect.stringContaining('cannot contain "." or ".." segments'),
+        reason: expect.stringContaining('cannot contain ".." segments'),
       });
     });
 
@@ -2113,7 +2216,7 @@ function Main(args = { slug: Str() }) {
           kind: "poisoned-traversal",
           reasonCode: "invalid-artifact-path",
           reason: expect.stringContaining(
-            'Artifact path cannot contain "." or ".." segments',
+            'Artifact path cannot contain ".." segments',
           ),
         }),
       ]);
@@ -2293,7 +2396,7 @@ function Main() {
 }
 `),
       ).toThrow(
-        /target\.observing is only supported for scalar observable cells/,
+        /target\.observing is only supported for scalar, Artifact, and Union cells/,
       );
     });
 
@@ -3611,19 +3714,9 @@ function Main() {
 
     it.each([
       [
-        "an Artifact field",
-        "Struct({ file: Artifact() })",
-        /request\.file must be a scalar, Union, observable Array, or Struct constructor/,
-      ],
-      [
         "a Dialog.Cursor field",
         "Struct({ at: Dialog.Cursor() })",
-        /request\.at must be a scalar, Union, observable Array, or Struct constructor/,
-      ],
-      [
-        "an Artifact-array field",
-        "Struct({ files: Array(Artifact()) })",
-        /request\.files cannot hold Artifact elements/,
+        /request\.at must be a scalar, Artifact, Union, observable Array, or Struct constructor/,
       ],
       [
         "an unsafe field name",
@@ -4527,16 +4620,20 @@ function Main() {
     });
 
     it("struct-array.persistence rejects an incomplete restored element", () => {
-      const { runtime, seeded } = startPeople(
+      const { runtime, seeded, document } = startPeople(
         `people.$set([{ name: "Ann", age: 1 }]); $instruct(\`wait\`);`,
       );
       const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
       const restored = JSON.parse(
         JSON.stringify(brief.traversals),
       ) as ArcTraversalSet;
-      expect(() => runtime.start(restored, EMPTY_DIALOG)).not.toThrow();
+      const fresh = new Runtime().add("struct-array-arc", document).init();
+      const resumed = startRun(fresh, restored, EMPTY_DIALOG);
+      expect(rootTraversal(resumed).cells.people).toEqual([
+        { name: "Ann", age: 1 },
+      ]);
       restored[0]!.cells.people = [{ name: "Ann" }];
-      expect(() => runtime.start(restored, EMPTY_DIALOG)).toThrow(
+      expect(() => fresh.start(restored, EMPTY_DIALOG)).toThrow(
         /Invalid persisted traversal state/,
       );
     });
@@ -4620,14 +4717,14 @@ describe("Union cells and observation", () => {
     expect(observation).toMatchObject({
       question: "override",
       currentValue: 50,
-      meta: {
-        type: "union",
-        members: [
-          { type: "rangedInt", min: 1, max: 5 },
-          { type: "number", min: 10, max: 20 },
-          { type: "enum", values: ["none"] },
-        ],
-      },
+    });
+    expect(observation.meta).toEqual({
+      type: "union",
+      members: [
+        { type: "rangedInt", min: 1, max: 5 },
+        { type: "number", min: 10, max: 20 },
+        { type: "enum", values: ["none"] },
+      ],
     });
     const rejected = progressBrief(runtime, first, {
       move: "proceed",
@@ -4732,4 +4829,34 @@ describe("Union cells and observation", () => {
     });
     expect(accepted.observations).toHaveLength(0);
   });
+});
+
+it("cell.array-read records the array and index read by a decorated write and observation", () => {
+  for (const use of ['items[slot].$set("x");', "$observe(items[slot]);"]) {
+    const document = parse(
+      `"arc"; function Main() {let items = Array(Str()); let slot = Num(); ${use}}`,
+    );
+    const plan = analyzeDocument(document)
+      .rewalkPlan.bySeg.get(document.roots[0]!)
+      ?.get(nodeSegKey("body"));
+    expect(plan?.cells.slice().sort()).toEqual(["items", "slot"]);
+  }
+});
+
+it("cell.array-values clones a composite element when replacing an existing element", () => {
+  const runtime = new Runtime()
+    .add(
+      "owned-element",
+      parse(`"arc"; function Main() {
+    let items = Array(Struct({ name: Str() })); let replacement = Struct({name: Str()});
+    items.$set([{name:"old"},{name:"sibling"}]); replacement.$set({name:"new"}); items[0].$set(replacement); $instruct("inspect");
+  }`),
+    )
+    .init();
+  const seeded = runtime.newTraversal(arc("owned-element", "Main"));
+  seeded.phase = "entered";
+  const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
+  const { items, replacement } = rootTraversal(brief).cells;
+  expect(items).toEqual([{ name: "new" }, { name: "sibling" }]);
+  expect(Array.isArray(items) && items[0]).not.toBe(replacement);
 });

@@ -349,9 +349,7 @@ function validateHostParameterSpec(
 }
 
 /**
- * Validates a struct result: every field is an observable Arc field — a
- * scalar, a union, an array of these or of structs, or a nested struct — so a
- * complete result can land on an observable struct cell.
+ * Validates each result field against the guarantees of an observable struct cell.
  */
 function validateHostStructResultSpec(
   object: Record<string, unknown>,
@@ -369,21 +367,15 @@ function validateHostStructResultSpec(
     }
     const fieldObject = inspectHostSpecObject(field, fieldPath, issues);
     if (!fieldObject) continue;
-    const elementType =
-      fieldObject.type === "array" && isPlainRecord(fieldObject.element)
-        ? fieldObject.element.type
-        : undefined;
     if (
-      fieldObject.type === "artifact" ||
       fieldObject.type === "dialogCursor" ||
       fieldObject.type === "index" ||
-      fieldObject.type === "omittable" ||
-      elementType === "artifact"
+      fieldObject.type === "omittable"
     ) {
       hostSpecIssue(
         issues,
         fieldPath,
-        "Struct result fields must be observable scalars, Unions, observable arrays, or Structs",
+        "Struct result fields must be scalars, Artifacts, Unions, observable arrays, or Structs",
       );
       continue;
     }
@@ -667,16 +659,7 @@ function validateStructSpec(
     const violation = validateSpec(field, visiting);
     if (violation) return violation;
     if (!isPlainRecord(field)) continue;
-    const elementType =
-      field.type === "array" && isPlainRecord(field.element)
-        ? field.element.type
-        : undefined;
-    if (
-      field.type === "artifact" ||
-      field.type === "dialogCursor" ||
-      field.type === "index" ||
-      elementType === "artifact"
-    ) {
+    if (field.type === "dialogCursor" || field.type === "index") {
       return {
         code: "invalid-spec-shape",
         detail: `Struct field ${JSON.stringify(name)} must be observable`,

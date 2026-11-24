@@ -18,7 +18,6 @@ export {
 export type {
   ArrayElementSpec,
   ArraySpec,
-  ArtifactArraySpec,
   ArtifactSpec,
   CellSpec,
   ChannelSpec,
@@ -32,11 +31,9 @@ export type {
   IndexSpec,
   LocalCellSpec,
   NumberObserveAsConstraint,
-  ObservableArraySpec,
   ObservableCellSpec,
-  ObservableElementSpec,
-  ObservableFieldSpec,
   ScalarSpec,
+  StructFieldSpec,
   StructSpec,
   UnionSpec,
 } from "./spec.js";

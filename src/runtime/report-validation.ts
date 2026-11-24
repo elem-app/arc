@@ -454,6 +454,12 @@ function observationValueFault(
   value: unknown,
 ): { code: string; detail: string } | undefined {
   switch (meta.type) {
+    case "artifact": {
+      const result = admitValue({ type: "artifact" }, value);
+      return result.admitted
+        ? undefined
+        : { code: "observation-type", detail: result.violation.detail };
+    }
     case "union": {
       const metaFault = unionObservationMetaFault(meta);
       if (metaFault) return metaFault;
@@ -488,7 +494,7 @@ function arrayObservationValueFault(
   meta: ArrayObservationMeta,
   value: unknown,
 ): { code: string; detail: string } | undefined {
-  if (meta.element.type !== "struct") {
+  if (meta.element.type !== "struct" && meta.element.type !== "artifact") {
     const metaFault =
       meta.element.type === "union"
         ? unionObservationMetaFault(meta.element)

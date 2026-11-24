@@ -4,6 +4,7 @@ import { parse } from "../src/parser/index.js";
 import {
   Runtime,
   RuntimeRegistrationError,
+  toArcRef,
   toNodeRef,
 } from "../src/runtime/index.js";
 
@@ -85,6 +86,9 @@ function Main() {}
       expect(execute).toThrow(/Runtime\.init\(\)/);
     }
     expect(runtime.init()).toBe(runtime);
+    const before = runtime.newTraversal("arc:main-arc:Main");
+    expect(runtime.init()).toBe(runtime);
+    expect(runtime.newTraversal("arc:main-arc:Main")).toEqual(before);
     expect(() => runtime.newTraversal("arc:main-arc:Main")).not.toThrow();
     expect(() =>
       runtime.add(
@@ -596,4 +600,14 @@ function Main() {
       }
     },
   );
+});
+
+it("proto.registration treats an omitted host registry as definitive", () => {
+  const runtime = new Runtime();
+  const source =
+    '"arc"; import Host from "host:undeclared"; function Main() { Host.$call(); }';
+  expect(() => runtime.add("absent-host", parse(source))).toThrow(
+    /HOST_MODULE_UNDECLARED/,
+  );
+  expect(runtime.has(toArcRef("absent-host", "Main"))).toBe(false);
 });

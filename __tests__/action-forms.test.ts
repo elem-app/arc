@@ -9,14 +9,17 @@ import { describe, expect, it } from "vitest";
 
 import { hmd } from "../src/host-utils/index.js";
 import { parse } from "../src/parser/index.js";
-import { applyUnset } from "../src/runtime/evaluate.js";
+import { applySet, applyUnset } from "../src/runtime/evaluate.js";
 import { createArtifactValue } from "../src/runtime/index.js";
+import { beginPinForElement } from "../src/runtime/pins.js";
+import { captureSnapshot } from "../src/runtime/rewalk.js";
 import {
   createAccumulator,
   createEmptyArcTraversal,
   type RegistryEntry,
 } from "../src/runtime/state.js";
 import type { ArcTraversalSet, Dialog } from "../src/types/index.js";
+import { nodeSegKey } from "../src/types/index.js";
 import {
   actionProgress,
   actionTerminal,
@@ -1415,7 +1418,6 @@ function Main() {
     it.each([
       ["empty", ""],
       ["absolute", "/absolute.md"],
-      ["dot segment", "docs/./note.md"],
       ["parent segment", "docs/../note.md"],
     ])("artifact.construct rejects invalid literal path: %s", (_case, path) => {
       expect(() =>
@@ -2214,7 +2216,7 @@ function Main() {
 
 function Main() {
   let name = Str();
-  let findings = Array(Str({ observing: \`a finding the user mentioned\` }));
+  let findings = Array(Artifact({ observing: \`a finding the user mentioned\` }));
   name.observing = \`the user's name\`;
   $observe({ name, findings });
 }
@@ -2237,7 +2239,7 @@ function Main() {
       );
       expect(findingsField!.meta).toEqual({
         type: "array",
-        element: { type: "string" },
+        element: { type: "artifact" },
       });
 
       const done = progressTerminal(runtime, brief, {
@@ -2246,13 +2248,19 @@ function Main() {
           [brief.observations[0]!.id]: {
             fields: {
               name: { status: "resolved", value: "John" },
-              findings: { status: "resolved", value: ["one", "two"] },
+              findings: {
+                status: "resolved",
+                value: [{ $path: "." }, { $path: "./two" }],
+              },
             },
           },
         },
       });
       expect(rootTraversal(done).cells.name).toBe("John");
-      expect(rootTraversal(done).cells.findings).toEqual(["one", "two"]);
+      expect(rootTraversal(done).cells.findings).toEqual([
+        { $path: "." },
+        { $path: "./two" },
+      ]);
       expect("observations" in done).toBe(false);
     });
 
@@ -2264,7 +2272,10 @@ function Main() {
           [brief.observations[0]!.id]: {
             fields: {
               name: { status: "resolved", value: "John" },
-              findings: { status: "resolved", value: ["one", 2] },
+              findings: {
+                status: "resolved",
+                value: [{ $path: "." }, { $path: "../outside" }],
+              },
             },
           },
         },
@@ -2273,6 +2284,7 @@ function Main() {
         expect.objectContaining({
           kind: "invalid-item",
           reasonCode: "observation-type",
+          reason: expect.stringContaining("[1]"),
         }),
       ]);
       // The group is atomic: the valid sibling field is not written either.
@@ -2696,4 +2708,130 @@ function Main() {
       expect(done.observations).toEqual([]);
     });
   });
+});
+
+it.each(["invoke", "map"] as const)(
+  "act.observe-or-ask restores a struct-valued %s observation before continuing",
+  (owner) => {
+    const ask =
+      '$observeOrAsk(request, "whole override"); receipt.$set(request.name);';
+    const body =
+      owner === "invoke"
+        ? `invoke(() => { ${ask} });`
+        : `let members = Array(Num()); members.$set([1]); members.$map(() => { ${ask} });`;
+    const source = `"arc"; function Main() {
+    let receipt = Str(); let request = Struct({ name: Str({ observing: "which name?" }), count: Num() });
+    ${body}
+  }`;
+    const create = () => new Runtime().add("ask-owner", parse(source)).init();
+    const first = create().enterArc(arc("ask-owner", "Main"), EMPTY_DIALOG);
+    if (!first.canProgress) throw new Error("Expected an observation");
+    const fresh = create();
+    const pending = startRun(
+      fresh,
+      JSON.parse(JSON.stringify(first.traversals)),
+      EMPTY_DIALOG,
+    );
+    const observation = singleObservation(pending.observations[0]);
+    expect(observation.question).toBe("whole override");
+    expect(observation.meta).toEqual({
+      type: "struct",
+      fields: {
+        name: { question: "which name?", meta: { type: "string" } },
+        count: { question: "observe request.count", meta: { type: "number" } },
+      },
+    });
+    const retry = progressBrief(fresh, pending, {
+      move: "proceed",
+      observations: { [observation.id]: { status: "unknown" } },
+    });
+    expect(retry.observations[0]?.id).toBe(observation.id);
+    const done = progressTerminal(fresh, retry, {
+      move: "proceed",
+      observations: {
+        [observation.id]: {
+          status: "resolved",
+          value: { name: "Ada", count: 2 },
+        },
+      },
+    });
+    expect(rootTraversal(done).cells).toMatchObject({
+      receipt: "Ada",
+      request: { name: "Ada", count: 2 },
+    });
+  },
+);
+
+it("distinguishes declared unset channels from unresolved keys in a write-diff snapshot", () => {
+  const document = parse('"arc"; function Main(args = { known: Str() }) {}');
+  const root = document.roots[0]!;
+  const ref = arc("channel-snapshot", "Main");
+  const entry: RegistryEntry = {
+    arc: ref,
+    document,
+    root,
+    importRefs: {},
+    hostModules: new Map(),
+  };
+  const traversal = createEmptyArcTraversal(ref, root);
+  const accum = createAccumulator(
+    new Map([[ref, entry]]),
+    entry,
+    traversal,
+    [traversal],
+    EMPTY_DIALOG,
+    "apply",
+    "action",
+  );
+  const snapshot = captureSnapshot(
+    {
+      cells: [],
+      nodeIdentifiers: [],
+      channels: [
+        { namespace: "args", key: "known" },
+        { namespace: "args", key: "typo" },
+      ],
+    },
+    nodeSegKey("body"),
+    traversal,
+    root,
+    accum,
+  );
+  expect(snapshot.channels).toStrictEqual({ "args.known": undefined });
+  expect(snapshot.unresolvedKeys).toEqual(["channel:args.typo"]);
+});
+
+it("cell.cursor rejects a non-cursor at the runtime cell-write boundary", () => {
+  const document = parse(
+    '"arc"; function Main() { let previous = Dialog.Cursor(); let mark = Dialog.Cursor(); mark.$set(previous); }',
+  );
+  const root = document.roots[0]!;
+  const statement = root.statements[0]!;
+  if (statement.kind !== "set") throw new Error("Expected cursor assignment");
+  const ref = arc("cursor-write", "Main");
+  const entry: RegistryEntry = {
+    arc: ref,
+    document,
+    root,
+    importRefs: {},
+    hostModules: new Map(),
+  };
+  const traversal = createEmptyArcTraversal(ref, root);
+  traversal.cells.mark = { user: 1, self: 0 };
+  // Inject a bad producer value here so public snapshot validation cannot intercept the write.
+  traversal.cells.previous = "wrong";
+  const accum = createAccumulator(
+    new Map([[ref, entry]]),
+    entry,
+    traversal,
+    [traversal],
+    EMPTY_DIALOG,
+    "apply",
+    "action",
+  );
+  beginPinForElement(accum, {}, statement.id);
+  expect(() => applySet(statement, traversal, root, accum)).toThrow(
+    "mark.$set() requires a valid Dialog cursor",
+  );
+  expect(traversal.cells.mark).toEqual({ user: 1, self: 0 });
 });

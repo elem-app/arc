@@ -41,13 +41,20 @@ export type ScalarObservationMeta =
   | { type: "rangedInt"; min: number; max: number }
   | { type: "number"; min?: number; max?: number };
 
+/** Metadata for an observed workspace-relative artifact path. */
+export type ArtifactObservationMeta = { type: "artifact" };
+
 /** Ordered scalar alternatives for one whole observation result. */
 export type UnionObservationMeta = UnionShape<ScalarObservationMeta>;
 
 /** Element shape of an observed list; every element is a complete value. */
 export type ArrayObservationMeta = {
   type: "array";
-  element: ScalarObservationMeta | UnionObservationMeta | StructObservationMeta;
+  element:
+    | ArtifactObservationMeta
+    | ScalarObservationMeta
+    | UnionObservationMeta
+    | StructObservationMeta;
 };
 
 /**
@@ -68,6 +75,7 @@ export type StructObservationMeta = StructShape<StructObservationField>;
  * their declared fields.
  */
 export type ObservationMeta =
+  | ArtifactObservationMeta
   | ScalarObservationMeta
   | UnionObservationMeta
   | ArrayObservationMeta

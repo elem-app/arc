@@ -32,7 +32,7 @@ export function isPrimitiveArrayValue(
 }
 
 /**
- * Exact `{ $path }` carrier used under Artifact authority. Shape alone does not
+ * Exact `{ $path }` carrier used under artifact authority. Shape alone does not
  * select that authority, but no declared Struct can share it because `$` cannot
  * begin a field name.
  */
@@ -40,34 +40,34 @@ export type ArtifactValue = {
   readonly $path: string;
 };
 
-/** Concrete invariant violated by an Artifact path. */
+/** Concrete invariant violated by an artifact path. */
 export type ArtifactPathIssue =
   | "non-string"
   | "empty"
   | "absolute"
   | "dot-segment";
 
-/** Concrete carrier or path invariant violated by an Artifact value. */
+/** Concrete carrier or path invariant violated by an artifact value. */
 export type ArtifactValueIssue =
   | "not-plain-object"
   | "invalid-keys"
   | "invalid-properties"
   | ArtifactPathIssue;
 
-/** Classifies an Artifact path without constructing a value. */
+/** Classifies an artifact path without constructing a value. */
 export function classifyArtifactPath(
   path: unknown,
 ): ArtifactPathIssue | undefined {
   if (typeof path !== "string") return "non-string";
   if (path.length === 0) return "empty";
   if (path.startsWith("/")) return "absolute";
-  if (path.split("/").some((segment) => segment === "." || segment === "..")) {
+  if (path.split("/").includes("..")) {
     return "dot-segment";
   }
   return undefined;
 }
 
-/** Validates the exact concrete carrier required under Artifact authority. */
+/** Validates the exact concrete carrier required under artifact authority. */
 export function classifyArtifactValue(
   value: unknown,
 ): ArtifactValueIssue | undefined {
@@ -91,12 +91,12 @@ function classifyArtifactValueShape(
   return classifyArtifactPath(path.value);
 }
 
-/** Carrier-shape guard; callers still need separate Artifact authority. */
+/** Carrier-shape guard; callers still need separate artifact authority. */
 export function isArtifactValue(value: unknown): value is ArtifactValue {
   return classifyArtifactValue(value) === undefined;
 }
 
-/** Constructs an Artifact carrier after enforcing its concrete path invariant. */
+/** Constructs an artifact carrier after enforcing its concrete path invariant. */
 export function createArtifactValue(path: string): ArtifactValue {
   const issue = classifyArtifactPath(path);
   if (issue !== undefined) {
@@ -108,12 +108,12 @@ export function createArtifactValue(path: string): ArtifactValue {
   return { $path: path };
 }
 
-/** Reads the logical path of an Artifact carrier. */
+/** Reads the logical path of an artifact carrier. */
 export function pathOfArtifactValue(value: ArtifactValue): string {
   return value.$path;
 }
 
-/** Renders one Artifact path issue for a boundary-specific diagnostic. */
+/** Renders one artifact path issue for a boundary-specific diagnostic. */
 export function describeArtifactPathIssue(issue: ArtifactPathIssue): string {
   switch (issue) {
     case "non-string":
@@ -123,11 +123,11 @@ export function describeArtifactPathIssue(issue: ArtifactPathIssue): string {
     case "absolute":
       return "path must be relative";
     case "dot-segment":
-      return 'path cannot contain "." or ".." segments';
+      return 'path cannot contain ".." segments';
   }
 }
 
-/** Renders one Artifact carrier issue for a boundary-specific diagnostic. */
+/** Renders one artifact carrier issue for a boundary-specific diagnostic. */
 export function describeArtifactValueIssue(issue: ArtifactValueIssue): string {
   switch (issue) {
     case "not-plain-object":
@@ -416,13 +416,15 @@ export type ObservedStructValue = { [field: string]: ObservedValue };
 
 /**
  * Carrier of an observable position's value across the brief/report boundary:
- * a scalar, a scalar list, a struct record keyed by field name, or a list of
- * records. Admission under the position's spec establishes that each record
+ * a scalar, artifact, struct record keyed by field name, or a list of those
+ * values. Admission under the position's spec establishes that each record
  * carries exactly its declared fields.
  */
 export type ObservedValue =
   | PrimitiveValue
   | PrimitiveArrayValue
+  | ArtifactValue
+  | ArtifactValue[]
   | ObservedStructValue
   | ObservedStructValue[];
 

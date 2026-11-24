@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { hmd } from "../src/host-utils/index.js";
 import { parse, validate } from "../src/parser/index.js";
+import { snapshotChanged } from "../src/runtime/rewalk.js";
 import {
   cloneValueExpression,
   normalizeValueExpression,
@@ -13,6 +14,7 @@ import type {
   FmtExpression,
   HostModuleSpec,
 } from "../src/types/index.js";
+import { nodeSegKey, type StateSnapshot } from "../src/types/index.js";
 import {
   actionTerminal,
   appliedInstructions,
@@ -363,6 +365,21 @@ describe("value formatting", () => {
   });
 
   it("fmt.json escapes strings and preserves evaluated nested record order", () => {
+    const snapshot = (record: Record<string, number>): StateSnapshot => ({
+      cells: { record },
+      nodeStates: {},
+      channels: {},
+      unresolvedKeys: [],
+      capturingSeg: nodeSegKey("body"),
+    });
+    const first = { a: 1, b: 2 };
+    const reordered = { b: 2, a: 1 };
+    expect(result(`fmt(${JSON.stringify(first)})`)).toBe('{"a":1,"b":2}');
+    expect(result(`fmt(${JSON.stringify(reordered)})`)).toBe('{"b":2,"a":1}');
+    expect(snapshotChanged(snapshot(first), snapshot(reordered))).toBe(false);
+    expect(
+      snapshotChanged(snapshot(first), snapshot({ ...reordered, b: 3 })),
+    ).toBe(true);
     const value = 'quote" slash/ backslash\\\n\t\u0000 😀 \ud800';
     const encoded = result(`fmt(${JSON.stringify(value)}, { str: "json" })`);
     expect(JSON.parse(encoded as string)).toBe(value);
@@ -725,4 +742,10 @@ describe("value formatting", () => {
       rootTraversal(startTerminal(runtime, [seeded], EMPTY_DIALOG)).cells.text,
     ).toBe("[a, b]");
   });
+});
+
+it("expr.fmt-subtree retains empty collections inside JSON arrays", () => {
+  expect(
+    result('fmt([{}, [], { items: [] }], { array: { style: "json" } })'),
+  ).toBe('[{},[],{"items":[]}]');
 });

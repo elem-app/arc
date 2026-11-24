@@ -78,7 +78,7 @@ import type {
   ArrayElementSpec,
   CellSpec,
   ChannelSpec,
-  ObservableFieldSpec,
+  StructFieldSpec,
 } from "../types/spec.js";
 import { fieldSpecAt, isObservableCellSpec } from "../types/spec.js";
 import {
@@ -301,7 +301,7 @@ function replaceRootState(
 }
 
 function replaceTargetState(
-  spec: Cell | Observable | ArrayElementSpec,
+  spec: CellSpec,
   state: PayloadValue,
   path: readonly (string | number)[],
   value: CellValue,
@@ -670,8 +670,8 @@ function unionMetaOf(observable: ObservableUnion): UnionObservationMeta {
 }
 
 /**
- * Observation value metadata for a scalar, union, array, or struct target. A struct
- * describes every declared field recursively with its rendered question.
+ * Observation metadata for a target. A struct describes every declared field
+ * recursively with its rendered question.
  */
 function observationMetaForTarget(
   observable: Observable,
@@ -683,26 +683,35 @@ function observationMetaForTarget(
   if (observable.type === "array") {
     return {
       type: "array",
-      element:
-        observable.element.type === "struct"
-          ? structMetaOf(
-              observable.element,
-              `${label}[]`,
-              traversal,
-              node,
-              accum,
-            )
-          : observable.element.type === "union"
-            ? unionMetaOf(observable.element)
-            : scalarMetaOf(observable.element),
+      element: observationElementMeta(
+        observable.element,
+        `${label}[]`,
+        traversal,
+        node,
+        accum,
+      ),
     };
   }
-  if (observable.type === "struct") {
-    return structMetaOf(observable, label, traversal, node, accum);
+  return observationElementMeta(observable, label, traversal, node, accum);
+}
+
+function observationElementMeta(
+  observable: Exclude<Observable, { type: "array" }>,
+  label: string,
+  traversal: Traversal,
+  node: Node,
+  accum: Accumulator,
+): Exclude<ObservationMeta, { type: "array" }> {
+  switch (observable.type) {
+    case "artifact":
+      return { type: "artifact" };
+    case "struct":
+      return structMetaOf(observable, label, traversal, node, accum);
+    case "union":
+      return unionMetaOf(observable);
+    default:
+      return scalarMetaOf(observable);
   }
-  return observable.type === "union"
-    ? unionMetaOf(observable)
-    : scalarMetaOf(observable);
 }
 
 /**
@@ -1907,7 +1916,7 @@ function runtimeProducerContext(
 
 /**
  * Whether an expression's authored type context identifies its result as an
- * Artifact. Runtime values stay representation-only; Artifact meaning comes
+ * artifact. Runtime values stay representation-only; artifact meaning comes
  * from constructor IR or the declaring cell/channel spec.
  */
 function expressionHasArtifactType(
@@ -1941,7 +1950,7 @@ function readFieldState(
   traversal: Traversal,
   node: Node,
   accum: Accumulator,
-): { spec: ObservableFieldSpec; state: PayloadValue } {
+): { spec: StructFieldSpec; state: PayloadValue } {
   const receiver = readReceiverState(field.receiver, traversal, node, accum);
   const spec =
     receiver.spec?.type === "struct"
@@ -1963,7 +1972,7 @@ function readReceiverState(
   node: Node,
   accum: Accumulator,
 ): {
-  spec: CellSpec | ChannelSpec | ArrayElementSpec | undefined;
+  spec: CellSpec | ChannelSpec | undefined;
   state: PayloadValue;
 } {
   switch (receiver.kind) {

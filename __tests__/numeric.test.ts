@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse, validate } from "../src/parser/index.js";
 import type { Document, PayloadValue } from "../src/types/index.js";
 import {
+  appliedInstructions,
   arc,
   EMPTY_DIALOG,
   groupObservation,
@@ -448,10 +449,12 @@ function Main() {
 `);
       const cases: Array<{
         code: string;
+        path: string;
         mutate(document: Document): void;
       }> = [
         {
           code: "INVALID_NUMERIC_OBSERVE_AS",
+          path: '$["roots"][0]["cells"][0]["observeAs"]["min"]',
           mutate(document) {
             (
               document.roots[0]!.cells[0]! as {
@@ -465,6 +468,7 @@ function Main() {
         },
         {
           code: "INVALID_NUMERIC_OBSERVE_AS",
+          path: '$["roots"][0]["cells"][0]["observeAs"]',
           mutate(document) {
             (
               document.roots[0]!.cells[0]! as {
@@ -479,6 +483,7 @@ function Main() {
         },
         {
           code: "INVALID_COMPARISON_OPERATOR",
+          path: '$["roots"][0]["statements"][1]["value"]["op"]',
           mutate(document) {
             const statement = document.roots[0]!.statements[1]!;
             if (statement.kind !== "set") throw new Error("expected set");
@@ -492,6 +497,7 @@ function Main() {
         },
         {
           code: "INVALID_NUMERIC_UNARY_OPERATOR",
+          path: '$["roots"][0]["statements"][0]["value"]["op"]',
           mutate(document) {
             const statement = document.roots[0]!.statements[0]!;
             if (statement.kind !== "set") throw new Error("expected set");
@@ -504,6 +510,7 @@ function Main() {
         },
         {
           code: "INVALID_NUM_IS_FINITE_EXPRESSION",
+          path: '$["roots"][0]["statements"][1]["value"]["argument"]',
           mutate(document) {
             const statement = document.roots[0]!.statements[1]!;
             if (statement.kind !== "set") throw new Error("expected set");
@@ -512,6 +519,7 @@ function Main() {
         },
         {
           code: "INVALID_DIALOG_LAST_TURNS_COUNT",
+          path: '$["roots"][0]["statements"][0]["value"]["count"]',
           mutate(document) {
             const statement = document.roots[0]!.statements[0]!;
             if (statement.kind !== "set") throw new Error("expected set");
@@ -528,7 +536,12 @@ function Main() {
         const document = cloneDocument(base);
         entry.mutate(document);
         expect(validate(document), entry.code).toContainEqual(
-          expect.objectContaining({ code: entry.code }),
+          expect.objectContaining({
+            code: entry.code,
+            message: expect.stringContaining(
+              `Invalid Document at ${entry.path}:`,
+            ),
+          }),
         );
         expect(
           () =>
@@ -1425,7 +1438,8 @@ function Main() {
 function Main() {
   let free = Num({ observing: "a value", observeAs: { kind: "number", min: -1, max: 1 } });
   let count = RangedInt(0, 10, { observing: "a count" });
-  $observe({ free, count });
+  let explicit = Num({ observing: "a count", observeAs: { kind: "integer", min: 0, max: 10 } });
+  $observe({ free, count, explicit });
 }
 `,
         "numeric-observation-meta",
@@ -1436,6 +1450,7 @@ function Main() {
         min: -1,
         max: 1,
       });
+      expect(group.fields[2]?.meta).toEqual(group.fields[1]?.meta);
       expect(group.fields[1]?.meta).toEqual({
         type: "rangedInt",
         min: 0,
@@ -1514,6 +1529,28 @@ function Main() {
         }),
       );
 
+      for (const outside of [-1, 5]) {
+        const invalid = progressBrief(runtime, brief, {
+          move: "proceed",
+          observations: {
+            [observation.id]: { status: "resolved", value: outside },
+          },
+        });
+        expect(invalid.issues).toContainEqual(
+          expect.objectContaining({
+            briefId: observation.id,
+            reasonCode: "observation-range",
+          }),
+        );
+        expect(invalid.observations.map((item) => item.id)).toEqual([
+          observation.id,
+        ]);
+      }
+      const upper = progressTerminal(runtime, brief, {
+        move: "proceed",
+        observations: { [observation.id]: { status: "resolved", value: 4 } },
+      });
+      expect(rootTraversal(upper).cells.n).toBe(4);
       const accepted = progressTerminal(runtime, rejected, {
         move: "proceed",
         observations: {
@@ -1937,3 +1974,144 @@ function Main() {
     });
   });
 });
+
+it("cell.num canonicalizes negative zero separately at each persistent write site", () => {
+  const done = runTerminal(
+    `"arc"; function Main(args = {}, returns = { result: Num() }) {
+    let scalar = Num(); let whole = Array(Num()); let indexed = Array(Num()); let mapped = Array(Num());
+    scalar.$set(-0); whole.$set([-0]); indexed.$set([7]); indexed[0].$set(-0);
+    indexed.$map(() => span.result.$set(-0), mapped);
+    this.effects = () => { returns.result.$set(-0); };
+  }`,
+    "zero-writes",
+  ).brief;
+  const { cells } = rootTraversal(done);
+  expect(done.outcome).toBe("covered");
+  for (const value of [cells.scalar, done.returns?.result])
+    expect(value).toBe(0);
+  for (const value of [cells.whole, cells.indexed, cells.mapped])
+    expect(value).toStrictEqual([0]);
+});
+
+it("cell.static-assignment-type defers value-dependent writes and preserves the old value on failed landing", () => {
+  const doc = parse(`"arc"; function Main(args = { raw: Str() }) {
+    let choice = Enum(["old", "new"]); choice.$set("old"); $instruct("write");
+    choice.$set(args.raw); $instruct("after write");
+  }`);
+  const runtime = new Runtime().add("deferred-write", doc).init();
+  const first = runtime.enterArc(arc("deferred-write", "Main"), EMPTY_DIALOG, {
+    args: { raw: "neither" },
+  });
+  if (!first.canProgress) throw new Error("Expected instruction");
+  const result = progressTerminal(runtime, first, {
+    move: "proceed",
+    instructions: appliedInstructions(first),
+  });
+  expect(result.outcome).toBe("poisoned");
+  expect(rootTraversal(result).cells.choice).toBe("old");
+});
+
+it("expr.num-is-finite faults when a dynamic producer resolves to text", () => {
+  const { brief } = runTerminal(
+    `"arc"; function Main() {
+    let source = Union([Num(), Str()]); let finite = Bool();
+    source.$set("nine"); finite.$set(Num.isFinite(source));
+  }`,
+    "finite-dynamic",
+  );
+  expect(brief.issues).toContainEqual(
+    expect.objectContaining({ reasonCode: "non-numeric-is-finite-argument" }),
+  );
+  expect(rootTraversal(brief).cells.finite).toBeUndefined();
+});
+
+it.each([true, false])(
+  "expr.ternary leaves host calls, judgments and faults in unselected branches silent when the condition is %s",
+  (chooseFirst) => {
+    const unselected = (unused: string) =>
+      chooseFirst ? `true ? true : ${unused}` : `false ? ${unused} : true`;
+    const { brief } = run(
+      `"arc"; import api from "host:api"; function Main() {
+    let unset = Bool(); let result = Array(Bool());
+    result.$set([${unselected("api.value() > 0")}, ${unselected('judge("unused")')}, ${unselected("!unset")}]);
+    $instruct("done");
+  }`,
+      "ternary-silence",
+    );
+    expect(rootTraversal(brief).cells.result).toEqual([true, true, true]);
+    expect(brief.instructions.map((item) => item.text)).toEqual(["done"]);
+    expect(brief.hostCalls).toEqual([]);
+    expect(brief.judgments).toEqual([]);
+    expect(brief.issues).toEqual([]);
+  },
+);
+
+it("rejects nested sparse, decorated and accessor-bearing host results before pinning", () => {
+  const { runtime, brief } = run(
+    `"arc"; import api from "host:api"; function Main() {
+    let n = Num(); n.$set(api.value());
+  }`,
+    "nested-host-shapes",
+  );
+  const id = brief.hostCalls[0]!.id;
+  let reads = 0;
+  const accessor = Object.defineProperty({}, "value", {
+    enumerable: true,
+    get() {
+      reads++;
+      return 1;
+    },
+  });
+  const malformed: Array<[unknown, string]> = [
+    [new Array(1), '$["nested"][0]'],
+    [Object.assign([0], { extra: true }), '$["nested"]["extra"]'],
+    [accessor, '$["nested"]["value"]'],
+  ];
+  for (const [nested, path] of malformed) {
+    const pending = progressBrief(runtime, brief, {
+      move: "proceed",
+      hostCalls: {
+        [id]: { status: "resolved", value: { nested } as PayloadValue },
+      },
+    });
+    expect(pending.issues).toEqual([
+      expect.objectContaining({
+        kind: "invalid-item",
+        briefId: id,
+        reasonCode: "invalid-struct-value",
+        reason: expect.stringContaining(`at ${path}:`),
+      }),
+    ]);
+    expect(pending.hostCalls.map((item) => item.id)).toEqual([id]);
+    expect(rootTraversal(pending).cells.n).toBeUndefined();
+  }
+  expect(reads).toBe(0);
+});
+
+it.each([
+  ["0.5", "invalid-array-index"],
+  ["-1", "invalid-array-index"],
+  ['"zero"', "invalid-array-index"],
+  ["1 / 0", "invalid-array-index"],
+  ["9007199254740992", "invalid-array-index"],
+  ["1", "array-index-out-of-range"],
+])(
+  "cell.array-index distinguishes %s at the read, write and observation boundaries",
+  (index, reasonCode) => {
+    for (const action of [
+      "value.$set(items[INDEX]);",
+      'items[INDEX].$set("new");',
+      "$observe(items[INDEX]);",
+    ]) {
+      const { brief } = runTerminal(
+        `"arc"; function Main() {
+      let items = Array(Str()); let value = Str(); items.$set(["old"]); ${action.replace("INDEX", index)}
+    }`,
+        "index-faults",
+      );
+      expect(brief.issues, action).toContainEqual(
+        expect.objectContaining({ reasonCode }),
+      );
+    }
+  },
+);

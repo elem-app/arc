@@ -5,7 +5,9 @@ import {
   admitValue,
   channelBindingCompatible,
   judgeOneTimeLanding,
+  judgeProducerLanding,
   reduceAlternativeJudgments,
+  resolveProducer,
   reusableSpecCompatible,
   type CoherenceJudgment,
 } from "../src/spec/resolution.js";
@@ -642,4 +644,29 @@ describe("Union admission and compatibility", () => {
       ),
     ).toBe("incompatible");
   });
+});
+
+it("spec.one-time-landing preserves uncertainty inside an array", () => {
+  expect(
+    judgeOneTimeLanding(
+      { kind: "array", elements: [{ kind: "carrier", carrier: "string" }] },
+      { type: "array", element: { type: "enum", values: ["ok"] } },
+    ).kind,
+  ).toBe("unknown");
+});
+
+it("spec.conditional-reduction defers an otherwise compatible branch with an undeclared host result", () => {
+  const doc = parse(
+    '"arc"; import H from "host:dynamic"; function Main() { let dest = Num(); dest.$set(true ? 1 : H.read()); }',
+  );
+  const node = doc.roots[0]!;
+  const action = node.statements[0]!;
+  if (action.kind !== "set") throw new Error("Expected an assignment");
+  const evidence = resolveProducer(action.value, { cells: node.cells });
+  expect(judgeProducerLanding(evidence, { type: "number" }).kind).toBe(
+    "unknown",
+  );
+  expect(judgeProducerLanding(evidence, { type: "boolean" }).kind).toBe(
+    "incompatible",
+  );
 });

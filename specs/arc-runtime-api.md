@@ -91,9 +91,9 @@ type StructValue = {
 };
 ```
 
-A top-level payload may be a string, number, boolean, `undefined`, an Artifact value, or an array or object recursively composed from payload values. Nested values must be defined; arrays must be dense ordinary data arrays without accessors or extra properties; objects must be plain or null-prototype data objects without accessors or symbols. A typed position admits only what its spec declares, and no Struct spec can declare a `$`-prefixed field.
+A top-level payload may be a string, number, boolean, `undefined`, an artifact value, or an array or object recursively composed from payload values. Nested values must be defined; arrays must be dense ordinary data arrays without accessors or extra properties; objects must be plain or null-prototype data objects without accessors or symbols. A typed position admits only what its spec declares, and no Struct spec can declare a `$`-prefixed field.
 
-An Artifact value has the exact transport shape `{ $path: string }`. Use `createArtifactValue(path)` to validate and construct one, `isArtifactValue(value)` to validate an unknown value when the surrounding operation or declaration already requires an Artifact, and `pathOfArtifactValue(value)` to read its logical path. The shape carries no global runtime tag: an unconstrained `{ $path: "x" }` payload remains ordinary data. Artifact cells, channels, constructors, and interpolations require that exact shape. The registered document spec remains authoritative for persisted cell values.
+An artifact value has the exact transport shape `{ $path: string }`. Use `createArtifactValue(path)` to validate and construct one, `isArtifactValue(value)` to validate an unknown value when the surrounding operation or declaration already requires an artifact, and `pathOfArtifactValue(value)` to read its logical path. The shape carries no global runtime tag: an unconstrained `{ $path: "x" }` payload remains ordinary data. Artifact cells, channels, constructors, and interpolations require that exact shape. The registered document spec remains authoritative for persisted cell values.
 
 ## Traversal State
 
@@ -152,8 +152,8 @@ The stable causes for runtime-initiated poison are:
 | `invalid-array-literal` | An array literal element is not a valid value. |
 | `invalid-struct-literal` | A struct literal field does not hold a valid value. |
 | `invalid-field-read` | A field read names a field the struct does not declare. Validated documents should normally prevent this. |
-| `invalid-artifact-value` | A value used under Artifact authority does not have the exact valid `{ $path: string }` shape; nested array failures include the first invalid member path. |
-| `invalid-artifact-operation` | Runtime evaluation receives an Artifact in ordering, regex, or another unsupported operation. Artifact equality and inequality are supported. |
+| `invalid-artifact-value` | A value used under artifact authority does not have the exact valid `{ $path: string }` shape; nested array failures include the first invalid member path. |
+| `invalid-artifact-operation` | Runtime evaluation receives an artifact in ordering, regex, or another unsupported operation. Artifact equality and inequality are supported. |
 | `non-numeric-arithmetic-operand` | A dynamically supplied arithmetic operand is not a number. The reason identifies the operator, operand position, and runtime value kind. |
 | `non-numeric-is-finite-argument` | A dynamically supplied `Num.isFinite(...)` argument is not a number. |
 | `non-finite-number` | Authored execution tries to use `NaN` or an infinity where a finite number is required. |
@@ -166,7 +166,7 @@ The stable causes for runtime-initiated poison are:
 | `invalid-host-argument` | A host-call argument does not satisfy the operation's declaration. No call is emitted. |
 | `invalid-template-interpolation` | A value or semantic template attempts to interpolate an unset or unsupported value. |
 | `unset-value` | An unset value is used where a concrete value is required. Comparisons may consume ordinary unset values without poisoning: equality and ordering return `false`, except inequality returns `true`, whenever either operand is unset. |
-| `invalid-artifact-path` | An Artifact initializer or factory receives an empty or absolute path or one containing a `.` or `..` segment. |
+| `invalid-artifact-path` | An artifact initializer or factory receives an empty or absolute path or one containing a `..` segment. |
 | `invalid-dialog-cursor` | `Dialog.cursor`, a stored cursor, a cursor write, or a `*TurnsSince()` operand does not have a valid cursor shape. |
 | `cross-view-comparison` | A cursor difference compares coordinates stamped with different dialog views; the issue reason names both views. |
 | `cursor-moved-backwards` | A live `Dialog.cursor` is behind a stored cursor from the same view. |
@@ -523,7 +523,9 @@ type ObservationBrief = {
 };
 ```
 
-`ObservedValue` and `ObservationMeta` are exported by `arc/runtime`. Metadata describes the target's scalar constraints, union members, array element spec, or struct fields. Struct fields carry their own questions; a union has one question for the whole target. `currentValue` is informational and may lie outside the constraints for a new observation.
+`ObservedValue` and `ObservationMeta` are exported by `arc/runtime`. Metadata describes the target's scalar constraints, artifact type, union members, array element type, or struct fields. Struct fields carry their own questions. A union has one question for the whole target.
+
+When the target is set, `currentValue` contains the value stored when Arc builds the brief. If an artifact holds `{ "$path": "./reports/q3.md" }`, the host receives that spelling, including the leading `./`. The stored value is informational and may lie outside the constraints for a new observation.
 
 The host reports one outcome:
 
@@ -538,9 +540,11 @@ type ObservationReport =
   | { status: "unknown" | "needs-user"; value?: never };
 ```
 
-A resolved value must satisfy the target metadata. Arrays carry complete lists, and structs carry exactly their declared fields, recursively. A union accepts one value satisfying any member, including when several members match. Its report carries that value directly. An explicit Enum answer requires evidence and is never inferred from an unknown outcome.
+A resolved value must satisfy the target metadata. Arrays carry complete lists, and structs carry exactly their declared fields, recursively. A union accepts one value satisfying any member, including when several members match. Its report carries that value directly. An explicit Enum answer requires evidence and is never inferred from an unknown outcome. An artifact accepts a workspace-relative path in the form `{ $path: string }`.
 
-Numeric values must be finite and satisfy inclusive bounds when present; `rangedInt` also requires a safe integer. Negative zero is represented as zero. For numeric targets, a wrong type or integer shape produces `invalid-item` with `reasonCode: "observation-type"`; a numeric bound violation uses `"observation-range"`. For a union target, a value matching the primitive type of exactly one member reports that member's fault; any other inadmissible value uses `"observation-type"`. Invalid outcomes write nothing and leave the observation pending.
+Numeric values must be finite and satisfy inclusive bounds when present. `rangedInt` also requires a safe integer. Negative zero is represented as zero.
+
+An invalid outcome writes nothing and leaves the observation pending for a corrected report. A malformed artifact carrier, an invalid artifact path, or a numeric value of the wrong type or integer shape produces `invalid-item` with `reasonCode: "observation-type"`. A numeric bound violation uses `"observation-range"`. For a union target, a value matching the primitive type of exactly one member reports that member's fault. Any other inadmissible union value uses `"observation-type"`.
 
 For `$observe()`, a resolved value is written, `unknown` preserves existing state, and either outcome completes the action; `needs-user` is invalid. For `$observeOrAsk()`, only a resolved value completes the action. `unknown` and `needs-user` write nothing and the observation reappears on the next brief.
 
@@ -632,7 +636,7 @@ type HostCallReport = {
 };
 ```
 
-This envelope represents a void resolution without using `undefined` as the acknowledgment: `{ status: "resolved" }` is resolved with no produced value. For an expression consumer, an absent or `undefined` value becomes the existing unset result and a concrete value is admitted against the declared result before use. A mismatch is rejected as an `invalid-item` with `reasonCode: "host-call-result-type"`. Artifact interpretation follows that result spec, so a `{ path: "x" }` payload acquires Artifact authority only through an Artifact result. An action consumer ignores the `value` member.
+This envelope represents a void resolution without using `undefined` as the acknowledgment: `{ status: "resolved" }` is resolved with no produced value. For an expression consumer, an absent or `undefined` value becomes the existing unset result and a concrete value is admitted against the declared result before use. A mismatch is rejected as an `invalid-item` with `reasonCode: "host-call-result-type"`. Artifact interpretation follows that result spec, so a `{ path: "x" }` payload acquires artifact authority only through an artifact result. An action consumer ignores the `value` member.
 
 Report values first pass transport sanitation. Every nested value must satisfy the durable payload-shape rules and every number must be finite. A non-finite number is rejected with `reasonCode: "host-call-non-finite-number"`; a malformed recursive shape uses `invalid-struct-value`. Each invalid item is removed from the accepted report subset, valid siblings remain accepted, and the rejected call reappears under the same id. Negative zero is accepted and represented as zero.
 

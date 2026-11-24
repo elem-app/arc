@@ -1377,9 +1377,7 @@ function Main() {
       ]);
     });
 
-    // Instruction batching is disabled; retain this as future optimization
-    // coverage without making it part of the current runtime suite.
-    it.skip("accepts batched instruction deflect/resolve semantics in one report", () => {
+    it("accepts instruction deflectWhen and resolveWhen answers in one report", () => {
       const document = parse(`
 "arc";
 
@@ -3104,4 +3102,41 @@ function Main() {
       });
     });
   });
+});
+
+it("cell.enum-invalid preserves an accepted trigger candidate while retrying an invalid Enum", () => {
+  const runtime = new Runtime()
+    .add(
+      "trigger-values",
+      parse(`"arc";
+    function Rank() { let rank = Enum(["high", "low"]); this.trigger = () => { $observe(rank); return rank == "high"; }; }
+    function Level() { let level = RangedInt(1, 3); this.trigger = () => { $observe(level); return level == 3; }; }`),
+    )
+    .init();
+  const first = startTrigger(runtime, EMPTY_DIALOG);
+  const work = singleObservations(first);
+  const rank = work.find((item) => item.cell === "rank")!;
+  const level = work.find((item) => item.cell === "level")!;
+  expect(level.meta).toEqual({ type: "rangedInt", min: 1, max: 3 });
+  const second = runtime.progressTrigger(
+    first,
+    {
+      observations: {
+        [rank.id]: { status: "resolved", value: "missing" },
+        [level.id]: { status: "resolved", value: 3 },
+      },
+    },
+    EMPTY_DIALOG,
+  );
+  expect(second.issues).toContainEqual(
+    expect.objectContaining({ kind: "invalid-item", briefId: rank.id }),
+  );
+  expect(second.observations.map((item) => item.id)).toEqual([rank.id]);
+  expect(second.matchableArcs).toEqual([arc("trigger-values", "Level")]);
+  const matched = runtime.progressTrigger(
+    second,
+    { observations: { [rank.id]: { status: "resolved", value: "low" } } },
+    EMPTY_DIALOG,
+  );
+  expect(matched.matched).toBe(arc("trigger-values", "Level"));
 });

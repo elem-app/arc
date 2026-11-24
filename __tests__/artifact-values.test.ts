@@ -91,7 +91,6 @@ describe("Artifact values", () => {
       [undefined, "non-string"],
       ["", "empty"],
       ["/root.md", "absolute"],
-      ["a/./b", "dot-segment"],
       ["a/../b", "dot-segment"],
     ] as const;
 
@@ -113,7 +112,21 @@ describe("Artifact values", () => {
       }
     }
 
-    expect(classifyArtifactPath("valid/path.md")).toBeUndefined();
+    for (const path of [
+      ".",
+      "./reports/q3.md",
+      "reports/./q3.md",
+      "reports//q3.md",
+    ]) {
+      expect(classifyArtifactPath(path)).toBeUndefined();
+      expect(createArtifactValue(path)).toEqual({ $path: path });
+      expect(isArtifactValue({ $path: path })).toBe(true);
+      expect(() =>
+        parse(
+          `"arc"; function Main() { let value = Artifact(${JSON.stringify(path)}); }`,
+        ),
+      ).not.toThrow();
+    }
     expect(isArtifactValue(createArtifactValue("valid/path.md"))).toBe(true);
     expect(() =>
       parse(`"arc"; function Main() { let item = Artifact("valid/path.md"); }`),

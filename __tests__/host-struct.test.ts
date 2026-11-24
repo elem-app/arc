@@ -257,12 +257,18 @@ describe("Struct host parameters", () => {
           }),
       ).toThrow(/INVALID_HOST_MODULE_SPEC/);
     }
+    expect(
+      validateHostModuleSpec(
+        hmd.define({
+          result: () =>
+            hmd.Struct({
+              file: hmd.Artifact(),
+              files: hmd.Array(hmd.Artifact()),
+            }),
+        }),
+      ),
+    ).toEqual([]);
     for (const result of [
-      {
-        type: "array",
-        element: { type: "struct", fields: { file: { type: "artifact" } } },
-      },
-      { type: "struct", fields: { file: { type: "artifact" } } },
       {
         type: "struct",
         fields: { name: { type: "omittable", spec: { type: "string" } } },

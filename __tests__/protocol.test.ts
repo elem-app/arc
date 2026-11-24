@@ -824,217 +824,58 @@ function Main() {
     });
   });
 
-  // Instruction batching is intentionally disabled. Keep these cases nearby
-  // as optimization coverage if Arc reintroduces batching later.
-  describe.skip("proto.batching", () => {
-    it("acknowledges batched instructions independently by brief id", () => {
-      const document = parse(`
-"arc";
-
-function Main() {
-  $instruct(\`A\`);
-  $instruct(\`B\`);
-}
-`);
+  describe("proto.batching", () => {
+    it("validates partial, complete and mixed application reports by instruction ID", () => {
       const runtime = new Runtime()
-        .add("partial-instruction-batch-arc", document)
+        .add(
+          "application-report",
+          parse(
+            '"arc"; function Main() { $instruct("one"); $instruct("two"); }',
+          ),
+        )
         .init();
-      const seeded = runtime.newTraversal(
-        arc("partial-instruction-batch-arc", "Main"),
-      );
+      const seeded = runtime.newTraversal(arc("application-report", "Main"));
       seeded.phase = "entered";
-      const issued = startRun(runtime, [seeded], EMPTY_DIALOG);
-      expect(issued.instructions.map((item) => item.text)).toEqual(["A", "B"]);
-
-      const partial = progressBrief(runtime, issued, {
+      const first = startRun(runtime, [seeded], EMPTY_DIALOG);
+      const second = progressBrief(runtime, first, {
         move: "proceed",
-        instructions: appliedInstructions(issued, [issued.instructions[1]!.id]),
+        instructions: appliedInstructions(first),
       });
-      expect(partial.instructions.map((item) => item.text)).toEqual(["A"]);
-
-      const unreported = progressBrief(runtime, partial, { move: "proceed" });
-      expect(unreported.instructions).toEqual(partial.instructions);
-
-      const completed = progressBrief(runtime, unreported, {
+      // A batch-capable host report is validated against the IDs on its snapshot.
+      const snapshot = {
+        ...first,
+        instructions: [first.instructions[0]!, second.instructions[0]!],
+      };
+      const one = first.instructions[0]!.id;
+      const two = second.instructions[0]!.id;
+      expect(one).not.toBe(two);
+      for (const ids of [[one], [two], [one, two]]) {
+        const instructions = Object.fromEntries(
+          ids.map((id) => [id, { status: "applied" as const }]),
+        );
+        const verdict = validateActionReport(snapshot, {
+          move: "proceed",
+          instructions,
+        });
+        expect(verdict.issues).toEqual([]);
+        expect(verdict.accepted.instructions).toEqual(instructions);
+      }
+      const mixed = validateActionReport(snapshot, {
         move: "proceed",
-        instructions: appliedInstructions(unreported),
+        instructions: {
+          [one]: { status: "applied" },
+          [two]: { status: "unknown" as never },
+        },
       });
-      expect(completed.instructions).toEqual([]);
-      expect(rootTraversal(completed).phase).toBe("completed");
-    });
-
-    it("processes every reported owner in a hook-bearing instruction batch", () => {
-      const document = parse(`
-"arc";
-
-function Main() {
-  $instruct(\`A\`, { deflectWhen: \`should this instruction deflect\` });
-  $instruct(\`B\`, { deflectWhen: \`should this instruction deflect\` });
-}
-`);
-      const runtime = new Runtime()
-        .add("hook-instruction-batch-arc", document)
-        .init();
-
-      const partialSeeded = runtime.newTraversal(
-        arc("hook-instruction-batch-arc", "Main"),
-      );
-      partialSeeded.phase = "entered";
-      const issued = startRun(runtime, [partialSeeded], EMPTY_DIALOG);
-      expect(issued.instructions.map((item) => item.text)).toEqual(["A", "B"]);
-      const aCheck = issued.instructions[0]!.postcheck!.judgmentIds[0]!;
-      const bCheck = issued.instructions[1]!.postcheck!.judgmentIds[0]!;
-
-      const partial = progressBrief(runtime, issued, {
-        move: "proceed",
-        instructions: appliedInstructions(issued, [issued.instructions[0]!.id]),
-        judgments: { [aCheck]: false, [bCheck]: false },
+      expect(mixed.accepted.instructions).toEqual({
+        [one]: { status: "applied" },
       });
-      expect(partial.instructions.map((item) => item.text)).toEqual(["B"]);
-
-      const deflectSeeded = runtime.newTraversal(
-        arc("hook-instruction-batch-arc", "Main"),
-      );
-      deflectSeeded.phase = "entered";
-      const issuedAgain = startRun(runtime, [deflectSeeded], EMPTY_DIALOG);
-      const firstCheck =
-        issuedAgain.instructions[0]!.postcheck!.judgmentIds[0]!;
-      const secondCheck =
-        issuedAgain.instructions[1]!.postcheck!.judgmentIds[0]!;
-      const deflected = progressBrief(runtime, issuedAgain, {
-        move: "proceed",
-        judgments: { [firstCheck]: true, [secondCheck]: false },
-      });
-      expect(rootTraversal(deflected)).toMatchObject({
-        phase: "suspended",
-        state: "deflected",
-      });
-    });
-
-    it("visits every owner of a batch that blocks before a trailing statement", () => {
-      const document = parse(`
-"arc";
-
-function Main() {
-  let flag = Bool();
-  $instruct(\`A\`, { deflectWhen: \`should this instruction deflect\` });
-  $instruct(\`B\`, { deflectWhen: \`should this instruction deflect\` });
-  flag.$set(true);
-}
-`);
-      const runtime = new Runtime().add("mid-body-batch-arc", document).init();
-      const seeded = runtime.newTraversal(arc("mid-body-batch-arc", "Main"));
-      seeded.phase = "entered";
-      const issued = startRun(runtime, [seeded], EMPTY_DIALOG);
-      expect(issued.instructions.map((item) => item.text)).toEqual(["A", "B"]);
-      const aCheck = issued.instructions[0]!.postcheck!.judgmentIds[0]!;
-      const bCheck = issued.instructions[1]!.postcheck!.judgmentIds[0]!;
-
-      // Applying only the first owner resolves it and re-presents the second:
-      // the batch head, not the last blocked hook, is the resume authority.
-      const partial = progressBrief(runtime, issued, {
-        move: "proceed",
-        instructions: appliedInstructions(issued, [issued.instructions[0]!.id]),
-        judgments: { [aCheck]: false, [bCheck]: false },
-      });
-      expect(partial.instructions.map((item) => item.text)).toEqual(["B"]);
-      expect(rootTraversal(partial).phase).toBe("entered");
-    });
-
-    it("re-presents the first owner when only the last of a mid-body batch is applied", () => {
-      const document = parse(`
-"arc";
-
-function Main() {
-  let flag = Bool();
-  $instruct(\`A\`, { deflectWhen: \`should this instruction deflect\` });
-  $instruct(\`B\`, { deflectWhen: \`should this instruction deflect\` });
-  flag.$set(true);
-}
-`);
-      const runtime = new Runtime()
-        .add("mid-body-batch-tail-arc", document)
-        .init();
-      const seeded = runtime.newTraversal(
-        arc("mid-body-batch-tail-arc", "Main"),
-      );
-      seeded.phase = "entered";
-      const issued = startRun(runtime, [seeded], EMPTY_DIALOG);
-      expect(issued.instructions.map((item) => item.text)).toEqual(["A", "B"]);
-      const aCheck = issued.instructions[0]!.postcheck!.judgmentIds[0]!;
-      const bCheck = issued.instructions[1]!.postcheck!.judgmentIds[0]!;
-
-      // Applying only the last owner must not complete the node past the
-      // still-unapplied first owner.
-      const partial = progressBrief(runtime, issued, {
-        move: "proceed",
-        instructions: appliedInstructions(issued, [issued.instructions[1]!.id]),
-        judgments: { [aCheck]: false, [bCheck]: false },
-      });
-      expect(partial.instructions.map((item) => item.text)).toEqual(["A"]);
-      expect(rootTraversal(partial).phase).toBe("entered");
-
-      // The re-presented owner's deflect evidence is banked for its lap: no
-      // check re-poses, and completing needs only the application.
-      expect(partial.judgments).toEqual([]);
-      const completed = progressBrief(runtime, partial, {
-        move: "proceed",
-        instructions: appliedInstructions(partial),
-      });
-      expect(completed.instructions).toEqual([]);
-      expect(rootTraversal(completed).phase).toBe("completed");
-    });
-
-    it("re-presents the outer owners when only the middle of a batch is applied", () => {
-      const document = parse(`
-"arc";
-
-function Main() {
-  let flag = Bool();
-  $instruct(\`A\`, { deflectWhen: \`should this instruction deflect\` });
-  $instruct(\`B\`, { deflectWhen: \`should this instruction deflect\` });
-  $instruct(\`C\`, { deflectWhen: \`should this instruction deflect\` });
-  flag.$set(true);
-}
-`);
-      const runtime = new Runtime().add("mid-owner-batch-arc", document).init();
-      const seeded = runtime.newTraversal(arc("mid-owner-batch-arc", "Main"));
-      seeded.phase = "entered";
-      const issued = startRun(runtime, [seeded], EMPTY_DIALOG);
-      expect(issued.instructions.map((item) => item.text)).toEqual([
-        "A",
-        "B",
-        "C",
+      expect(mixed.issues).toEqual([
+        expect.objectContaining({
+          briefId: two,
+          reasonCode: "instruction-status",
+        }),
       ]);
-      const checks = Object.fromEntries(
-        issued.instructions.map((item) => [
-          item.postcheck!.judgmentIds[0]!,
-          false,
-        ]),
-      );
-
-      const partial = progressBrief(runtime, issued, {
-        move: "proceed",
-        instructions: appliedInstructions(issued, [issued.instructions[1]!.id]),
-        judgments: checks,
-      });
-      expect(
-        partial.instructions.map((item) => [item.text, item.phase]),
-      ).toEqual([
-        ["A", "apply"],
-        ["C", "apply"],
-      ]);
-      expect(rootTraversal(partial).phase).toBe("entered");
-
-      // Both re-presented owners hold banked deflect evidence: no checks
-      // re-pose, and completing needs only the applications.
-      expect(partial.judgments).toEqual([]);
-      const completed = progressBrief(runtime, partial, {
-        move: "proceed",
-        instructions: appliedInstructions(partial),
-      });
-      expect(completed.instructions).toEqual([]);
-      expect(rootTraversal(completed).phase).toBe("completed");
     });
 
     it("does not batch instructions with different host params", () => {
@@ -1198,51 +1039,6 @@ function Main() {
       expect(resumed.active).toEqual(
         node("enter-instruction-boundary-arc", "Main.ProductIntro"),
       );
-    });
-
-    it("batches within each node body but ends the batch when returning to the caller", () => {
-      const document = parse(`
-"arc";
-
-function Main() {
-  $enter(Child);
-  $instruct(\`parent one\`);
-  $instruct(\`parent two\`);
-
-  function Child() {
-    $instruct(\`child one\`);
-    $instruct(\`child two\`);
-  }
-}
-`);
-      const runtime = new Runtime()
-        .add("return-batch-boundary-arc", document)
-        .init();
-      const seeded = runtime.newTraversal(
-        arc("return-batch-boundary-arc", "Main"),
-      );
-      seeded.phase = "entered";
-
-      const childBrief = startRun(runtime, [seeded], EMPTY_DIALOG);
-      expect(childBrief.active).toEqual(
-        node("return-batch-boundary-arc", "Main.Child"),
-      );
-      expect(childBrief.instructions.map((item) => item.text)).toEqual([
-        "child one",
-        "child two",
-      ]);
-
-      const parentBrief = progressBrief(runtime, childBrief, {
-        move: "proceed",
-        instructions: appliedInstructions(childBrief),
-      });
-      expect(parentBrief.active).toEqual(
-        node("return-batch-boundary-arc", "Main"),
-      );
-      expect(parentBrief.instructions.map((item) => item.text)).toEqual([
-        "parent one",
-        "parent two",
-      ]);
     });
 
     it("ends an instruction batch before beginning effects", () => {
@@ -2551,7 +2347,7 @@ function Main() {
       expect(rootTraversal(applied).phase).toBe("completed");
     });
 
-    it.skip("re-yields an entire unacknowledged instruction batch after JSON restore", () => {
+    it("re-yields the pending instruction on a fresh runtime before advancing to its sibling", () => {
       const document = parse(`
 "arc";
 
@@ -2564,7 +2360,7 @@ function Main() {
       const seeded = first.newTraversal(arc("pending-batch-arc", "Main"));
       seeded.phase = "entered";
       const issued = startRun(first, [seeded], EMPTY_DIALOG);
-      expect(issued.instructions.map((item) => item.text)).toEqual(["A", "B"]);
+      expect(issued.instructions.map((item) => item.text)).toEqual(["A"]);
 
       const second = new Runtime().add("pending-batch-arc", document).init();
       const restored = startRun(
@@ -2578,8 +2374,13 @@ function Main() {
         move: "proceed",
         instructions: appliedInstructions(restored),
       });
-      expect(applied.instructions).toEqual([]);
-      expect(rootTraversal(applied).phase).toBe("completed");
+      expect(applied.instructions.map((item) => item.text)).toEqual(["B"]);
+      expect(applied.instructions[0]!.id).not.toBe(issued.instructions[0]!.id);
+      const done = progressTerminal(second, applied, {
+        move: "proceed",
+        instructions: appliedInstructions(applied),
+      });
+      expect(rootTraversal(done).phase).toBe("completed");
     });
 
     it("preserves pending instruction apply and postcheck phases across fresh runtimes", () => {

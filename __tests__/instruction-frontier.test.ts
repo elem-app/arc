@@ -22,6 +22,7 @@ const contexts = [
   "labeled block",
   "invoke",
   "map member",
+  "filterMap member",
   "owned child",
   "imported arc",
 ] as const;
@@ -40,7 +41,8 @@ function createRuntime(body: string, context: Context = "node"): Runtime {
       mainBody = `invoke(() => { ${body} });`;
       break;
     case "map member":
-      mainBody = `let items = Array(Str()); items.$set(["one"]); items.$map(() => { ${body} });`;
+    case "filterMap member":
+      mainBody = `let items = Array(Str()); items.$set(["one"]); items.${context === "map member" ? "$map" : "$filterMap"}(() => { ${body} });`;
       break;
     case "owned child":
       mainBody = `$enter(Work); function Work() { ${body} }`;
@@ -323,3 +325,28 @@ describe("instruction frontier", () => {
     ).toBe("covered");
   });
 });
+
+it.each(contexts)(
+  "act.instruct-loop resolves after a restored false lap in %s",
+  (context) => {
+    const body =
+      '$instructLoop("work", { resolveWhen: () => judge("finished?") }); $instruct("after");';
+    const runtime = createRuntime(body, context);
+    const first = start(runtime);
+    const again = progressBrief(runtime, first, {
+      move: "proceed",
+      judgments: { [first.judgments[0]!.id]: false },
+    });
+    expect(again.instructions[0]?.text).toBe("work");
+    const fresh = createRuntime(body, context);
+    const pending = restore(fresh, again);
+    expect(pending.judgments.map((item) => item.question)).toEqual([
+      "finished?",
+    ]);
+    const done = progressBrief(fresh, pending, {
+      move: "proceed",
+      judgments: { [pending.judgments[0]!.id]: true },
+    });
+    expect(done.instructions.map((item) => item.text)).toEqual(["after"]);
+  },
+);

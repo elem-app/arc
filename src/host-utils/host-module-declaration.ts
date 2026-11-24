@@ -502,16 +502,14 @@ function isChannelSpec(spec: HostParameterSpec): spec is ChannelSpec {
   }
 }
 
-/**
- * Whether a struct result field is an observable Arc field: a scalar, a union,
- * an array of such values or structs, or a nested struct of such fields.
- */
+/** Whether a host parameter marker can declare an observable Arc struct field. */
 function isObservableFieldSpec(spec: HostParameterSpec): boolean {
   switch (spec.type) {
     case "boolean":
     case "string":
     case "enum":
     case "number":
+    case "artifact":
     case "union":
       return true;
     case "array":

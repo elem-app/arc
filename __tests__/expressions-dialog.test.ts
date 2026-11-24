@@ -280,8 +280,12 @@ function Main() {
       const seeded = runtime.newTraversal(arc("regex-arc", "Main"));
       seeded.phase = "entered";
       const brief = startRun(runtime, [seeded], {
-        cursor: { user: 0, self: 0 },
-        lastTurns: [{ role: "user", message: "I love Metal" }],
+        cursor: { user: 2, self: 1 },
+        lastTurns: [
+          { role: "user", message: "jazz" },
+          { role: "user", message: "I love Metal" },
+          { role: "self", message: "jazz" },
+        ],
       });
 
       expect(brief.instructions.map((item) => item.text)).toEqual(["matched"]);
@@ -1275,6 +1279,7 @@ describe("Union operations", () => {
     const { runtime, seeded } = run(`
       let hour = Union([Num(), Enum(["no_preference"])]);
       let first = Bool(); let second = Bool(); let third = Bool(); let fourth = Bool(); let missing = Bool();
+      let reversed = Bool(); reversed.$set("no_preference" == hour);
       missing.$set(hour == "no_preference");
       hour.$set(9);
       first.$set(hour == "no_preference"); second.$set("no_preference" != hour);
@@ -1288,6 +1293,7 @@ describe("Union operations", () => {
       third: true,
       fourth: true,
       missing: false,
+      reversed: false,
     });
     expect(brief.issues).toEqual([]);
   });
@@ -1416,4 +1422,58 @@ describe("Union operations", () => {
       expect.objectContaining({ reasonCode: "non-numeric-arithmetic-operand" }),
     );
   });
+});
+
+it("cursor.snapshot restores scoped counts and distinguishes signed user, self and total deltas", () => {
+  const source = `"arc"; function Main() {
+    let initial = Dialog.Cursor(); let savedText = Str(); let changes = Array(Num());
+    initial.$set(Dialog.cursor); savedText.$set("before"); $instruct("pause");
+    changes.$set([Dialog.cursor.userTurnsSince(initial), Dialog.cursor.selfTurnsSince(initial),
+      Dialog.cursor.totalTurnsSince(initial), initial.totalTurnsSince(Dialog.cursor)]);
+    $instruct("resume");
+  }`;
+  const create = () => new Runtime().add("cursor-counts", parse(source)).init();
+  const firstRuntime = create();
+  const first = firstRuntime.enterArc(arc("cursor-counts", "Main"), {
+    cursor: { user: 3, self: 1 },
+    lastTurns: [],
+  });
+  if (!first.canProgress) throw new Error("Expected a pending instruction");
+  const fresh = create();
+  const dialog = { cursor: { user: 5, self: 6 }, lastTurns: [] };
+  const pending = startRun(
+    fresh,
+    JSON.parse(JSON.stringify(first.traversals)),
+    dialog,
+  );
+  expect(rootTraversal(pending).cells.savedText).toBe("before");
+  const next = progressBrief(
+    fresh,
+    pending,
+    { move: "proceed", instructions: appliedInstructions(pending) },
+    dialog,
+  );
+  expect(rootTraversal(next).cells.changes).toEqual([2, 5, 7, -7]);
+});
+
+it("dialog.last-user-message reads as unset when the supplied turns contain no user message", () => {
+  const runtime = new Runtime()
+    .add(
+      "no-user",
+      parse(`"arc"; function Main() {
+    let text = Str(); text.$set(Dialog.lastUserMessage);
+  }`),
+    )
+    .init();
+  const seeded = runtime.newTraversal(arc("no-user", "Main"));
+  seeded.phase = "entered";
+  seeded.cells.text = "previous";
+  const done = startTerminal(runtime, [seeded], {
+    cursor: { user: 0, self: 1 },
+    lastTurns: [{ role: "self", message: "later" }],
+  });
+  expect(done.issues).toContainEqual(
+    expect.objectContaining({ reasonCode: "invalid-cell-assignment" }),
+  );
+  expect(rootTraversal(done).cells.text).toBe("previous");
 });

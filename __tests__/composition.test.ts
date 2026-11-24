@@ -1376,6 +1376,8 @@ function Main() {
   $instruct(\`done\`);
   function Child() {
     let seen = Bool();
+    $enter(Grandchild);
+    function Grandchild() {}
     $instruct(\`intro\`);
     if (seen == true) {
       $instruct(\`again\`);    }
@@ -1405,6 +1407,10 @@ function Main() {
       });
       const child = ownedChild(rootTraversal(secondBrief), "Main.Child");
       expect(child?.enterCount).toBe(2);
+      expect(ownedChild(child!, "Main.Child.Grandchild")).toMatchObject({
+        state: "covered",
+        enterCount: 1,
+      });
       expect(child?.cells.seen).toBe(true);
       expect(secondBrief.instructions.map((item) => item.text)).toEqual([
         "intro",
@@ -2346,7 +2352,7 @@ function Main(
         parse(
           `"arc"; function Main() { let item = Artifact("a.md", "b.md"); }`,
         ),
-      ).toThrow(/Artifact item requires one path argument/);
+      ).toThrow(/config must be an object literal/);
       expect(() =>
         parse(`"arc"; function Main(args = { input: Array(Artifact()) }) {}`),
       ).not.toThrow();
@@ -2362,7 +2368,7 @@ function Main(
         parse(
           `"arc"; function Main() { let items = Array(Artifact("x.md")); }`,
         ),
-      ).toThrow(/Artifact\(\) element takes no arguments/);
+      ).toThrow(/config must be an object literal/);
     });
   });
 
@@ -2747,4 +2753,36 @@ describe("Union channel bindings", () => {
       rootTraversal(startRun(runtime, [seeded], EMPTY_DIALOG)).cells.output,
     ).toBe(9);
   });
+});
+
+it("compose.signature rejects a returns parameter preceding args", () => {
+  expect(() =>
+    parse('"arc"; function Main(returns = {}, args = {}) {}'),
+  ).toThrow(/args|parameter/);
+});
+
+it("compose.typed-binding projects an array channel and rejects ordering it", () => {
+  const source =
+    '"arc"; function Main(args = { words: Array(Str()) }, returns = { chosen: Str(), count: Num() }) { this.effects = () => { returns.count.$set(args.words.length); returns.chosen.$set(args.words[1]); }; }';
+  const runtime = new Runtime().add("projection", parse(source)).init();
+  const done = runtime.enterArc(arc("projection", "Main"), EMPTY_DIALOG, {
+    args: { words: ["a", "b", "c"] },
+  });
+  expect(done).toMatchObject({
+    outcome: "covered",
+    returns: { count: 3, chosen: "b" },
+  });
+  expect(() =>
+    parse(
+      '"arc"; function Main(args = { words: Array(Str()) }) { if (args.words < args.words) {} }',
+    ),
+  ).toThrow(/order|comparison/i);
+});
+
+it("expr.artifact-construction rejects an expression used as an enter args binding", () => {
+  expect(() =>
+    parse(
+      '"arc"; function Main() { $enter(Child, { args: { input: Artifact("x.md") } }); function Child(args = { input: Artifact() }) {} }',
+    ),
+  ).toThrow(/binding|source|cell/i);
 });

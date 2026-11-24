@@ -93,7 +93,7 @@ At semantic-text use sites — `$instruct(...)`, `$instructLoop(...)`, `judge(..
 
 Semantic templates render lazily. A template is stored unevaluated where it is authored and renders each time its text is emitted to the host, using inner values current at that emission. A declaration-site template such as a cell's `observing` may therefore mention cells that are unset at declaration; an interpolation is a runtime error only when a render reaches it while its value is unset.
 
-At value-expression use sites — for example `cell.$set(...)`, conditionals, comparisons, and hook returns — string and template literals produce ordinary string values. An Artifact interpolation contributes its logical path. Semantic references such as `${Dialog.user}`/`${user}`, `${Dialog.self}`/`${self}`, and host variables are rejected.
+At value-expression use sites — for example `cell.$set(...)`, conditionals, comparisons, and hook returns — string and template literals produce ordinary string values. An artifact interpolation contributes its logical path. Semantic references such as `${Dialog.user}`/`${user}`, `${Dialog.self}`/`${self}`, and host variables are rejected.
 
 ### Numeric Conventions
 
@@ -143,7 +143,7 @@ Inner values are written only through dedicated channels: `cell.$set(...)`, a re
 
 `$set(...)` stores a deep copy of its value and keeps no connection to the cells that value was read from. After `people[0].$set(person)`, a later write to `person` or to `people[0]` changes only that target, and the same holds for a cell read inside a struct or array literal, such as `person.$set({ name: nickname })`.
 
-A cell starts _unset_ and stays so until a write action provides its inner value. An Artifact declaration with a path instead initializes on first entry. A cell becomes unset again when `cell.$unset()` resolves. Using a cell in a value position attempts its inner value: a set cell produces the inner value, while an unset cell resolves only where [Operators](#operators) define a result for an unset operand, and any other evaluation of it raises a runtime error. Member forms target the cell itself rather than its inner value and stay available while unset: `cell.isUnset()` reports whether the cell is unset, and `$set`, `$unset`, `observing`, and observation calls work the same way on set and unset cells.
+A cell starts _unset_ and stays so until a write action provides its inner value. An artifact declaration with a path instead initializes on first entry. A cell becomes unset again when `cell.$unset()` resolves. Using a cell in a value position attempts its inner value: a set cell produces the inner value, while an unset cell resolves only where [Operators](#operators) define a result for an unset operand, and any other evaluation of it raises a runtime error. Member forms target the cell itself rather than its inner value and stay available while unset: `cell.isUnset()` reports whether the cell is unset, and `$set`, `$unset`, `observing`, and observation calls work the same way on set and unset cells.
 
 Cells are declared with `let` inside a node body:
 
@@ -183,8 +183,8 @@ let report = Artifact(`reports/${reportName}.md`);
 | `RangedInt(min, max, config?)` | Authoring shorthand for an integer-observed `Num`. | `min: safe integer, max: safe integer` |
 | `Union(members, config?)` | One value admitted by ordered member specs. See [unions](#unions). | `members: at least two constructed scalar specs` |
 | `Dialog.Cursor()` | Snapshot of a scoped dialog cursor. |  |
-| `Artifact(path?)` | Nominal host Artifact value, optionally initialized from a logical path. | `path?: string-valued expression` |
-| `Array(elementCell)` | Ordered list with a fixed scalar, union, struct, or Artifact element spec. See [Arrays](#arrays). | `elementCell: constructed scalar declaration, Union(...), Struct(...), or zero-argument Artifact()` |
+| `Artifact(path?, config?)` | Nominal host artifact value, optionally initialized from a logical path. | `path?: string-valued expression` |
+| `Array(elementCell)` | Ordered list with a fixed scalar, union, struct, or artifact element spec. See [Arrays](#arrays). | `elementCell: constructed scalar declaration, Union(...), Struct(...), or Artifact(config?)` |
 | `Struct(fields, config?)` | Record of named observable fields. See [structs](#structs). | `fields: object literal of constructed observable cells` |
 
 The optional `config` object supports `observing`, a string literal or template literal. `Num` additionally supports `observeAs`, which constrains values accepted from observation reports:
@@ -210,19 +210,19 @@ Bounds are inclusive, finite, and ordered. Integer-observation bounds must thems
 
 `RangedInt(min, max, config?)` is shorthand for `Num({ ...config, observeAs: { kind: "integer", min, max } })`. Its `min` and `max` must be ordered safe integers, and its config supports `observing` but not another `observeAs`. For example, a `let cell = RangedInt(1, 10)` observation must be an integer from 1 through 10, while `cell.$set(10.5)` and `cell.$set(20)` are valid direct writes.
 
-Only `Enum`, `Bool`, `Str`, `Num`, `RangedInt`, `Union`, `Struct`, and arrays of scalar, union, or struct elements are observable. `$observe(...)` and `$observeOrAsk(...)` accept only these types, whether observed singly or in a group.
+`Enum`, `Bool`, `Str`, `Num`, `RangedInt`, `Artifact`, `Union`, `Struct`, and arrays of these element types are observable. `$observe(...)` and `$observeOrAsk(...)` accept only these types, whether observed singly or in a group.
 
 Enum ordering comparisons use **ordinal position** within the declared values array. For `Enum(["cold", "lukewarm", "curious", "enthusiastic"])`, `interest >= "lukewarm"` is true when `interest` is `"lukewarm"` (index 1), `"curious"` (index 2), or `"enthusiastic"` (index 3). Equality and inequality compare the produced strings directly, so they do not require matching Enum declarations or membership of a literal operand.
 
 `Dialog.Cursor`s are local value cells. They are set with `cell.$set(Dialog.cursor)` and used as the receiver or argument of the `cursor.*TurnsSince(...)` methods.
 
-`Artifact()` declares an unset value cell. `Artifact(path)` declares the same cell with an initializer evaluated once on first entry, after binding `args` and in declaration order. The path expression must resolve to a string; Arc then validates that complete string as a non-empty relative path with no `.` or `..` segment. An initializer may read a string channel directly, such as `let report = Artifact(args.reportPath)`, or project an earlier Artifact through a value template, such as ``let derived = Artifact(`root/${source}`)``.
+`Artifact()` declares an unset value cell. `Artifact(path)` declares the same cell with an initializer evaluated once on first entry, after binding `args` and in declaration order. Both forms accept an optional config, for example `Artifact({ observing: "Which report?" })`. The path expression must resolve to a nonempty workspace-relative string with no `..` segment. A single dot denotes the workspace directory. Arc preserves the supplied spelling, including a leading or internal `./`. An initializer may read a string channel directly, such as `let report = Artifact(args.reportPath)`, or project an earlier artifact through a value template, such as ``let derived = Artifact(`root/${source}`)``.
 
-Artifact construction snapshots its path. The constructor does not retain or subscribe to the cells read by its path expression, so changing one of those cells later does not change the stored Artifact. An author who wants to refresh an Artifact cell constructs and writes a new value explicitly, for example `artifact.$set(Artifact(linkedPath))` after `linkedPath` changes.
+Artifact construction snapshots its path. The constructor does not retain or subscribe to the cells read by its path expression, so changing one of those cells later does not change the stored artifact. An author who wants to refresh an artifact cell constructs and writes a new value explicitly, for example `artifact.$set(Artifact(linkedPath))` after `linkedPath` changes.
 
-Artifact values otherwise follow ordinary value-cell semantics and compare equal when their logical paths are equal. In a value-position template literal, an Artifact contributes its logical path as ordinary string text. In semantic text, it remains a structured Artifact reference for the host.
+Artifact values otherwise follow ordinary value-cell semantics and compare equal when their logical paths are equal. In a value-position template literal, an artifact contributes its logical path as ordinary string text. In semantic text, it remains a structured artifact reference for the host.
 
-The same `Artifact(path)` syntax constructs an Artifact value in an ordinary value position, such as `researchLog.$set(Artifact(linkedPath))` or ``researchLog.$set(Artifact(`archive/${slug}.md`))``. The path is required in a value position, and construction runs when the expression is reached. Any expression that resolves to a string is accepted, and a path known not to be a string is rejected. Host work in the path, such as a host call, completes before Arc validates the resulting string and before the surrounding write or return can mutate its destination. `$enter(...).args` stays a channel-binding map, so an inline constructor must first be written to an Artifact cell before that cell is bound as an argument.
+The same `Artifact(path)` syntax constructs an artifact value in an ordinary value position, such as `researchLog.$set(Artifact(linkedPath))` or ``researchLog.$set(Artifact(`archive/${slug}.md`))``. The path is required in a value position, and construction runs when the expression is reached. Any expression that resolves to a string is accepted, and a path known not to be a string is rejected. Host work in the path, such as a host call, completes before Arc validates the resulting string and before the surrounding write or return can mutate its destination. `$enter(...).args` stays a channel-binding map, so an inline constructor must first be written to an artifact cell before that cell is bound as an argument.
 
 Arc checks each cell and return write against its destination before the script runs. A write that can never succeed is rejected. A write that depends on the runtime value is checked before mutation. For example, a string literal outside an `Enum`'s values is rejected, while a `Str` cell can be written to an `Enum` cell when its value is a member at runtime.
 
@@ -230,7 +230,7 @@ Channel bindings are stricter because they carry every future value: a `Str` can
 
 #### Unions
 
-`Union([SpecA(), SpecB(), ...], config?)` declares a union cell with at least two ordered member specs. Union is a distinct declaration kind alongside scalar, Array, and struct declarations. Members are constructed Bool, Str, Enum, Num, or RangedInt declarations. Authors write a flat member list; nested unions are rejected. Members follow their enclosing position's constructor rules and cannot be Index, Array, struct, Artifact, or Dialog.Cursor. A union starts unset; its members declare alternatives rather than independently initialized cells. The optional config contains `observing`.
+`Union([SpecA(), SpecB(), ...], config?)` declares a union cell with at least two ordered member specs. Union is a distinct declaration kind alongside scalar, Array, and Struct declarations. Members are constructed Bool, Str, Enum, Num, or RangedInt declarations. Authors write a flat member list; nested unions are rejected. Members follow their enclosing position's constructor rules and cannot be Index, Array, Struct, Artifact, or Dialog.Cursor. A union starts unset; its members declare alternatives rather than independently initialized cells. The optional config contains `observing`.
 
 ```js
 let meetingHour = Union([Num(), Enum(["no_preference"])], {
@@ -262,7 +262,7 @@ Channels accept unions without observation config. Index is eligible as a standa
 
 #### Arrays
 
-`Array(elementCell)` declares an array cell whose inner value is an ordered list of one element shape. The element is a constructed scalar declaration — `Bool`, `Str`, `Enum`, or `Num`, including the `RangedInt(...)` shorthand — a `Union(...)`, a `Struct(...)`, or zero-argument `Artifact()`. The element guarantee is declared once and applies to every stored member:
+`Array(elementCell)` declares an array cell whose inner value is an ordered list of one element shape. The element is a constructed scalar declaration — `Bool`, `Str`, `Enum`, or `Num`, including the `RangedInt(...)` shorthand — a `Union(...)`, a `Struct(...)`, or `Artifact(config?)`. The element guarantee is declared once and applies to every stored member:
 
 ```js
 let findings = Array(Str({ observing: `a finding ${user} mentioned` }));
@@ -271,7 +271,7 @@ let people = Array(Struct({ name: Str(), age: Num() }));
 let artifacts = Array(Artifact());
 ```
 
-For an observable array, the element's `observing` is the per-item extraction question. An `Artifact()` element takes no arguments and makes the array non-observable. `Array(Str)` (a bare constructor), a nested array, and extra arguments are parse errors.
+The element's `observing` is the per-item extraction question. An artifact element takes an optional observation config. `Array(Str)` (a bare constructor), a nested array, and extra arguments are parse errors.
 
 An array cell holds a whole list value and supports:
 
@@ -280,11 +280,11 @@ An array cell holds a whole list value and supports:
 - `items[index].$set(...)` as an existing-element cell write,
 - `items.length` as a non-negative-safe-integer read,
 - `items.isUnset()`,
-- observation as a whole collection or as one element, only when the element is scalar, union, or struct.
+- observation as a whole collection or as one existing element.
 
 An action cell target is a lexical cell name followed by zero or more accesses into its inner value. A direct target such as `items` addresses the whole cell; `items[i]` addresses one element and evaluates `i` when the action reaches it. Only arrays and structs support access paths in cell targets.
 
-An element target must select an existing position. `$set(...)` replaces that element without changing its siblings. Observation is available for arrays whose elements are scalar, union, or struct; `$observe(items[i])` briefs and writes the element using its type and `observing` question. `$unset()` remains a whole-cell operation: `items[i].$unset()` is a parse error because array values are dense and have no unset element slots. An array literal takes its element type from the write that uses it, as in `items.$set(["a", "b"])` or `artifacts.$set([Artifact("a.md")])`, and each element is validated against that type before mutation.
+An element target must select an existing position. `$set(...)` replaces that element without changing its siblings. `$observe(items[i])` briefs and writes the element using its type and `observing` question. `$unset()` remains a whole-cell operation: `items[i].$unset()` is a parse error because array values are dense and have no unset element slots. An array literal takes its element type from the write that uses it, as in `items.$set(["a", "b"])` or `artifacts.$set([Artifact("a.md")])`, and each element is validated against that type before mutation.
 
 Equality and inequality compare arrays element by element, in order, and each pair of elements compares like any other two values. The shared unset-comparison rule applies (equality involving an unset array is `false`, inequality is `true`). Ordering, arithmetic, and boolean evaluation of a whole array are rejected.
 
@@ -294,7 +294,7 @@ A whole-array write and an element write must match the array's element type and
 
 #### Structs
 
-`Struct(fields, config?)` declares a cell whose inner value is a record of named fields. Each field is declared with a constructed observable cell — `Bool`, `Str`, `Enum`, `Num`, `RangedInt(...)`, `Union(...)`, an observable `Array(...)`, or a nested `Struct(...)` — and may carry its own `observing` question. The config `observing` is the question for the whole record:
+`Struct(fields, config?)` declares a cell whose inner value is a record of named fields. Each field is declared with a constructed observable cell — `Bool`, `Str`, `Enum`, `Num`, `RangedInt(...)`, `Artifact(...)`, `Union(...)`, an observable `Array(...)`, or a nested `Struct(...)` — and may carry its own `observing` question. The config `observing` is the question for the whole record:
 
 ```js
 let request = Struct(
@@ -310,7 +310,7 @@ let request = Struct(
 );
 ```
 
-A field name is an identifier or string key. `isUnset`, a `$`-prefixed name, an unsafe object key such as `__proto__`, a repeated name, a spread, and an Artifact, `Dialog.Cursor`, or Artifact-array field are parse errors.
+A field name is an identifier or string key. `isUnset`, a `$`-prefixed name, an unsafe object key such as `__proto__`, a repeated name, a spread, and a `Dialog.Cursor` field are parse errors.
 
 A struct is set when it holds a complete record, in which every declared field holds a value, recursively; otherwise the whole struct is unset. `request.isUnset()` reports whether the record is held. `isUnset()` applies to a whole cell, so `request.destination.isUnset()` is a parse error. An empty `Struct({})` holds `{}` when set and follows the ordinary cell lifecycle.
 
@@ -350,7 +350,7 @@ Arc expressions are shared across value positions, including `if` tests, hook re
 - Logical composition — `&&`, `||`, `!`
 - Ternary conditionals — `ready ? "continue" : "wait"`
 
-A **boolean position** — an `if` test, the operands of `&&`, `||`, and `!`, a ternary test, and a `this.trigger`, `this.catchDeflection`, `this.catchInterruption`, `resolveWhen`, or `deflectWhen` return — accepts only a boolean value, without coercion. A comparison, `Num.isFinite(...)`, `&&` / `||` / `!`, `judge(...)`, a regex `.test(...)`, `.isUnset()`, `this.deflection.escaped(...)`, and a set `Bool` cell are booleans; a `Str`, `Num`, `Enum`, `Dialog.Cursor`, Artifact, array, or struct value is not, and must be compared explicitly — `count > 0`, never `count`.
+A **boolean position** — an `if` test, the operands of `&&`, `||`, and `!`, a ternary test, and a `this.trigger`, `this.catchDeflection`, `this.catchInterruption`, `resolveWhen`, or `deflectWhen` return — accepts only a boolean value, without coercion. A comparison, `Num.isFinite(...)`, `&&` / `||` / `!`, `judge(...)`, a regex `.test(...)`, `.isUnset()`, `this.deflection.escaped(...)`, and a set `Bool` cell are booleans; a `Str`, `Num`, `Enum`, `Dialog.Cursor`, artifact, array, or struct value is not, and must be compared explicitly — `count > 0`, never `count`.
 
 A non-boolean value in a boolean position is rejected at parse time when its type is statically known, and poisons the traversal at runtime otherwise. An unset `Bool` used bare poisons the traversal too — its type passes the parse check, but there is no boolean to read — so either compare it (`== true` / `== false`, which are `false` on an unset cell) or ensure it is set before the bare read.
 
@@ -381,7 +381,7 @@ To guard against such poisoning, use `Num.isFinite(expr)` as a precheck. It retu
 
 Comparison operators pair two values and produce a boolean:
 
-- Equality — `==` and `!=` — is structural: two values are equal when they have the same shape and contents, whatever their declarations. Values of different kinds, such as a number and a string, are therefore never equal, and nothing is coerced, so `1 == "1"` is `false`. Two empty arrays are equal whatever their element types. `Dialog.Cursor`s cannot be compared. A comparison that can never be equal is legal, and Arc reports it as a lint warning. Numeric equality is exact, with no rounding tolerance. Scalars are otherwise equal when their values are identical, Artifacts are equal when their logical paths are equal, arrays are equal when they hold the same elements in the same order (see [Arrays](#arrays)), and structs are equal when their fields are equal (see [Structs](#structs)). When either operand is an unset cell, `==` is `false` and `!=` is `true`.
+- Equality — `==` and `!=` — is structural: two values are equal when they have the same shape and contents, whatever their declarations. Values of different kinds, such as a number and a string, are therefore never equal, and nothing is coerced, so `1 == "1"` is `false`. Two empty arrays are equal whatever their element types. `Dialog.Cursor`s cannot be compared. A comparison that can never be equal is legal, and Arc reports it as a lint warning. Numeric equality is exact, with no rounding tolerance. Scalars are otherwise equal when their values are identical, artifacts are equal when their logical paths are equal, arrays are equal when they hold the same elements in the same order (see [Arrays](#arrays)), and structs are equal when their fields are equal (see [Structs](#structs)). When either operand is an unset cell, `==` is `false` and `!=` is `true`.
 - Ordering — `>`, `>=`, `<`, and `<=` — compares magnitude. Numbers order numerically, strings order lexicographically, and `Enum` values order by declared position. When one operand is an `Enum`, the other must be a member literal, an `Enum` with the same values in the same order, or a value that is a member at runtime; a `Str` cell is rejected. When either operand is an unset cell, all four are `false`. Artifacts, arrays, and structs have no ordering.
 
 `&&` and `||` are logical conjunction and disjunction over boolean operands, producing a boolean. Each short-circuits: `&&` evaluates its right operand only when its left is `true`, and `||` only when its left is `false`, so a blocking or effectful right operand runs only where the left has not already decided the result.
@@ -392,7 +392,7 @@ The ternary `test ? consequent : alternate` returns its consequent when the test
 
 #### Formatting values
 
-A template literal in a value position renders each interpolation to text and produces an ordinary string. Primitive values render as text. Primitive arrays render their elements joined with commas and no surrounding delimiters, and an empty array produces empty text. An Artifact contributes its logical path. A whole Artifact array and a struct are rejected; indexing an Artifact array contributes the selected Artifact's path.
+A template literal in a value position renders each interpolation to text and produces an ordinary string. Primitive values render as text. Primitive arrays render their elements joined with commas and no surrounding delimiters, and an empty array produces empty text. An artifact contributes its logical path. A whole artifact array and a struct are rejected.
 
 `fmt(value, config?)` provides an alternative and more refined way to convert a concrete value into an ordinary string. Use it to interpolate whole structs and arrays, control array layout, or encode a string as JSON. The input may be any supported value expression, including a cell, field, array element, typed channel, `span.item`, literal, arithmetic, conditional, or another formatting result:
 
@@ -427,7 +427,7 @@ The default struct JSON style also governs nested arrays and string fields, so a
 
 Calls compose through nesting: each outer call formats the inner call's string value using fresh defaults. For a person named Ada, `fmt(person)` and `fmt(fmt(person), { str: "bare" })` both produce `{"name":"Ada"}`. `fmt(fmt(person), { str: "json" })` produces `"{\"name\":\"Ada\"}"`. Repeated calls with `str: "json"` add an encoding layer each time. An array of formatted strings remains an array of strings under JSON style; an array of struct values produces JSON objects directly.
 
-Strings and Enum values use `str`; booleans and finite numbers use their ordinary textual values. Arrays and structs format recursively. An Artifact formats as its logical path, using the `str` setting or an enclosing JSON style. A value with a declared type is validated against that declaration before rendering, including its exact fields and nested types. `Dialog.Cursor`, `null`, malformed payloads, unset values, and non-finite numbers fail formatting. These failures produce no formatted result for a consuming write or host emission.
+Strings and Enum values use `str`; booleans and finite numbers use their ordinary textual values. Arrays and structs format recursively. An artifact formats as its logical path, using the `str` setting or an enclosing JSON style. A value with a declared type is validated against that declaration before rendering, including its exact fields and nested types. `Dialog.Cursor`, `null`, malformed payloads, unset values, and non-finite numbers fail formatting. These failures produce no formatted result for a consuming write or host emission.
 
 When using conditionals as the first argument of `fmt()`, every branch must produce a value that `fmt()` supports.
 
@@ -516,12 +516,12 @@ Where a target declares its question depends on the target:
 
 | Target | Declared question |
 | --- | --- |
-| Scalar or union cell | `observing` in the declaration config, or a later `cell.observing = ...` assignment. |
+| Scalar, artifact, or union cell | `observing` in the declaration config, or a later `cell.observing = ...` assignment. |
 | Array cell or element | The element's `observing`, as in `Array(Str({ observing: ... }))`. For a whole array, it is the per-item question. |
 | struct cell | `observing` in the struct config, which asks for the whole record. Each field's own `observing` is briefed with it. |
 | struct field | The field's own `observing`. |
 
-A second definition of a target's `observing` is a parse error. A question for one call replaces only the target's own question, so struct field questions stay as declared.
+A second definition of a target's `observing` is a parse error. A question for one call replaces only the target's own question, so struct field questions stay as declared. A trigger can observe an artifact path before a workspace is selected. Every question emitted by the trigger, including inherited and nested field questions, must be renderable without an artifact mention.
 
 ##### Observation Results
 

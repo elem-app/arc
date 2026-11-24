@@ -18,6 +18,7 @@ import {
   EMPTY_DIALOG,
   node,
   progressBrief,
+  progressTerminal,
   resolvedHostCalls,
   rootTraversal,
   TestRuntime as Runtime,
@@ -1487,18 +1488,19 @@ function Main() {
 "arc";
 
 function Main() {
-  let topic = Bool();
-  invoke(() => {
-    $observeOrAsk(topic);
-  });
+  $enter(Child);
+  function Child() {
+    let topic = Bool();
+    invoke(() => { $observeOrAsk(topic); });
+  }
 }
 `,
         "invoke-observe-ref-arc",
       );
 
-      const mainRef = node("invoke-observe-ref-arc", "Main");
-      expect(brief.active).toEqual(mainRef);
-      expect(brief.observations[0]).toMatchObject({ sourceRef: mainRef });
+      const childRef = node("invoke-observe-ref-arc", "Main.Child");
+      expect(brief.active).toEqual(childRef);
+      expect(brief.observations[0]).toMatchObject({ sourceRef: childRef });
     });
 
     it("inherits the enclosing node deflectWhen for an in-body instruct, including nested", () => {
@@ -1569,5 +1571,93 @@ function Main() {
       expect(brief.transition).toBeUndefined();
       expect(brief.instructions.map((item) => item.text)).toEqual(["work"]);
     });
+
+    it("invoke.transitions reaches a blocking nested invoke in a map without yielding a transition", () => {
+      const document = parse(`
+"arc";
+
+function Main() {
+  let items = Array(Num());
+  let n = Num();
+  items.$set([7]);
+  items.$map(() => {
+    invoke(() => { n.$set(span.item); $instruct(\`work\`); });
   });
+}
+`);
+      const runtime = new Runtime()
+        .add("transition-invoke-arc", document)
+        .init();
+      const seeded = runtime.newTraversal(arc("transition-invoke-arc", "Main"));
+      seeded.phase = "entered";
+
+      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      expect(brief.transition).toBeUndefined();
+      expect(rootTraversal(brief).cells.n).toBe(7);
+      expect(brief.instructions.map((item) => item.text)).toEqual(["work"]);
+    });
+  });
+});
+
+it("invoke.scope retains child writes and resumes the same imported callback invocation", () => {
+  const caller = parse(
+    '"arc"; import { Work } from "library"; function Main() { $enter(Work); }',
+  );
+  const library = parse(`"arc"; function Work() {
+    let visits = Num(); let rows = Array(Num()); let total = Num(); let answer = Bool();
+    visits.$set(0); rows.$set([1]);
+    rows.$map(() => { invoke(() => {
+      visits.$set(visits + 1); $enter(newcopy(Op)); $observeOrAsk(answer);
+    }); total.$set(visits + 10); });
+    $instruct("after");
+    function Op() { visits.$set(visits + 1); }
+  }`);
+  const create = () =>
+    new Runtime().add("caller", caller).add("library", library).init();
+  const runtime = create();
+  const first = startRun(
+    runtime,
+    [
+      Object.assign(runtime.newTraversal(arc("caller", "Main")), {
+        phase: "entered" as const,
+      }),
+    ],
+    EMPTY_DIALOG,
+  );
+  expect(first.observations).toHaveLength(1);
+  expect(first.observations[0]?.sourceRef).toBe(node("library", "Work"));
+  expect(first.active).toBe(node("library", "Work"));
+  expect(
+    first.traversals.find((t) => t.ref === arc("library", "Work"))?.cells
+      .visits,
+  ).toBe(2);
+  const fresh = create();
+  const pending = startRun(
+    fresh,
+    JSON.parse(JSON.stringify(first.traversals)),
+    EMPTY_DIALOG,
+  );
+  const later = progressBrief(fresh, pending, {
+    move: "proceed",
+    observations: {
+      [pending.observations[0]!.id]: { status: "resolved", value: true },
+    },
+  });
+  expect(later.instructions.map((item) => item.text)).toEqual(["after"]);
+  expect(
+    later.traversals.find((t) => t.ref === arc("library", "Work"))?.cells,
+  ).toMatchObject({ visits: 2, total: 12 });
+  const restarted = create();
+  const after = startRun(
+    restarted,
+    JSON.parse(JSON.stringify(later.traversals)),
+    EMPTY_DIALOG,
+  );
+  expect(after.instructions).toEqual(later.instructions);
+  const escaped = progressTerminal(fresh, pending, { move: "deflect" });
+  expect(escaped.outcome).toBe("deflected");
+  expect(
+    escaped.traversals.find((t) => t.ref === arc("library", "Work"))?.cells
+      .total,
+  ).toBeUndefined();
 });

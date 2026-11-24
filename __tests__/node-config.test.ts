@@ -492,6 +492,8 @@ function Main() {
     topic.observing = \`what topic\`;
     let ready = Bool();
     ready.observing = \`is \${user} ready\`;
+    $enter(Grandchild);
+    function Grandchild() {}
     $observe(topic);
     $observeOrAsk(ready);
   }
@@ -529,6 +531,10 @@ function Main() {
       const reentered = progressBrief(runtime, asking, { move: "deflect" });
       const child = ownedChild(rootTraversal(reentered), "Main.Child");
       expect(child?.enterCount).toBe(2);
+      expect(ownedChild(child!, "Main.Child.Grandchild")).toMatchObject({
+        state: "covered",
+        enterCount: 1,
+      });
       expect(child?.cells.topic).toBe("metal");
       expect(singleObservations(reentered).map((item) => item.cell)).toEqual([
         "topic",
@@ -1132,6 +1138,10 @@ function Main() {
         "this.forgetfulEntry = true;\n  this.forgetfulEntry = false;",
       ],
       ["trigger", "this.trigger = () => true;\n  this.trigger = () => false;"],
+      [
+        "catchInterruption",
+        "this.catchInterruption = () => false; this.catchInterruption = () => true;",
+      ],
       [
         "deflectWhen",
         "this.deflectWhen = `first`;\n  this.deflectWhen = `second`;",

@@ -1573,3 +1573,18 @@ describe("Union declaration grammar", () => {
       }
   });
 });
+
+it("doc.arc-imports gives malformed grammar precedence over a reserved Arc alias", () => {
+  const doc = parse(
+    '"arc"; import { Worker } from "workers"; function Main() {}',
+  );
+  doc.imports[0]!.localName = "args";
+  put(doc, [...rootPath, "statements"], {});
+  expect(validate(doc).map((issue) => issue.code)).toEqual([
+    "INVALID_DOCUMENT_SHAPE",
+  ]);
+  put(doc, [...rootPath, "statements"], []);
+  expect(validate(doc).map((issue) => issue.code)).toEqual([
+    "RESERVED_IMPORT_ALIAS",
+  ]);
+});

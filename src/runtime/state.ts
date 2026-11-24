@@ -742,19 +742,22 @@ function cloneScalarObservationMeta(
 
 /** Clones observation value metadata, recursing through struct fields. */
 function cloneObservationMeta(meta: ObservationMeta): ObservationMeta {
+  if (meta.type === "array")
+    return {
+      type: "array",
+      element: cloneObservationElementMeta(meta.element),
+    };
+  return cloneObservationElementMeta(meta);
+}
+
+function cloneObservationElementMeta(
+  meta: Exclude<ObservationMeta, { type: "array" }>,
+): Exclude<ObservationMeta, { type: "array" }> {
   switch (meta.type) {
+    case "artifact":
+      return { type: "artifact" };
     case "union":
       return cloneUnionObservationMeta(meta);
-    case "array":
-      return {
-        type: "array",
-        element:
-          meta.element.type === "struct"
-            ? cloneStructObservationMeta(meta.element)
-            : meta.element.type === "union"
-              ? cloneUnionObservationMeta(meta.element)
-              : cloneScalarObservationMeta(meta.element),
-      };
     case "struct":
       return cloneStructObservationMeta(meta);
     default:

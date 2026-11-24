@@ -47,7 +47,7 @@ An argument can use any value marker in the reference below. Arrays, tuples, and
 
 An operation’s returned value can be declared with `hmd.Bool()`, `hmd.Str()`, `hmd.Enum(...)`, `hmd.Num()`, `hmd.Union(...)`, `hmd.Index()`, `hmd.Artifact()`, or `hmd.Dialog.Cursor()`.
 
-An operation can also return a `hmd.Struct({...})` record, or a one-level array of booleans, strings, Enum members, finite numbers, unions, Artifacts, or struct records. A returned struct's fields use `Bool`, `Str`, `Enum`, `Num`, `Union`, a nested `Struct`, or a one-level array of any of these, and none is `Omittable`. For example:
+An operation can also return a `hmd.Struct({...})` record, or a one-level array of booleans, strings, Enum members, finite numbers, unions, artifacts, or struct records. A returned struct's fields use `Bool`, `Str`, `Enum`, `Num`, `Artifact`, `Union`, a nested `Struct`, or a one-level array of any of these, and none is `Omittable`. For example:
 
 ```js
 const storeModule = hmd.define({
@@ -70,7 +70,7 @@ An Arc caller can use an operation's returned value in an expression, such as `S
 | `hmd.Num()` | A finite number. |
 | `hmd.Union([markerA, markerB, ...])` | A scalar admitted by at least one member. Members are Bool, Str, Enum, or Num markers; at least two are required. |
 | `hmd.Index()` | A non-negative safe integer. |
-| `hmd.Artifact()` | An Artifact. |
+| `hmd.Artifact()` | An artifact. |
 | `hmd.Dialog.Cursor()` | A dialog cursor. |
 | `hmd.Array(marker)` | An array in which every element satisfies the given marker. |
 | `hmd.Tuple([markerA, markerB])` | An array with exactly the listed positions, each satisfying its corresponding marker. |

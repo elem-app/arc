@@ -661,8 +661,7 @@ function spec(role: SpecRole): Rule {
       (role.endsWith("member") && !isUnionMemberSpec({ type })) ||
       (role.endsWith("element") &&
         ["array", "index", "dialogCursor"].includes(type)) ||
-      (role.endsWith("field") &&
-        ["artifact", "index", "dialogCursor"].includes(type))
+      (role.endsWith("field") && ["index", "dialogCursor"].includes(type))
     ) {
       issue(
         issues,
@@ -684,20 +683,7 @@ function spec(role: SpecRole): Rule {
       );
     }
     if (type === "array")
-      fields.element = role.endsWith("field")
-        ? refine(
-            spec(cellRole ? "cell-element" : "channel-element"),
-            (v, p, i) => {
-              if (isRecord(v) && v.type === "artifact")
-                issue(
-                  i,
-                  p,
-                  "Struct field arrays require observable elements",
-                  "INVALID_SPEC",
-                );
-            },
-          )
-        : spec(cellRole ? "cell-element" : "channel-element");
+      fields.element = spec(cellRole ? "cell-element" : "channel-element");
     if (type === "struct") {
       fields.fields = map(
         spec(cellRole ? "cell-field" : "channel-field"),
@@ -707,7 +693,9 @@ function spec(role: SpecRole): Rule {
     }
     const observable =
       cellRole &&
-      ["boolean", "string", "enum", "number", "union"].includes(type);
+      ["boolean", "string", "enum", "number", "union", "artifact"].includes(
+        type,
+      );
     if (observable && role !== "cell-union-member")
       fields.observing = optional(semanticChild);
     if (observable && type === "number") fields.observeAs = optional(observeAs);

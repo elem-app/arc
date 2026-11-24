@@ -837,3 +837,24 @@ function Second() {}
     expect(terminal.traversals).toHaveLength(2);
   });
 });
+
+it("proto.action-result exposes composite returns independently of retained state", () => {
+  const runtime = new Runtime()
+    .add(
+      "owned-result",
+      parse(`"arc"; function Main(returns = { rows: Array(Struct({ name: Str() })) }) {
+    this.effects = () => { returns.rows.$set([{ name: "held" }]); };
+  }`),
+    )
+    .init();
+  const done = actionTerminal(
+    runtime.enterArc(arc("owned-result", "Main"), EMPTY_DIALOG),
+  );
+  const rows = done.returns?.rows;
+  if (!Array.isArray(rows)) throw new Error("Expected rows");
+  Object.assign(rows[0]!, { name: "changed" });
+  rows.push({ name: "extra" });
+  expect(rootTraversal(done).enterChannels.stagedReturns.rows).toEqual([
+    { name: "held" },
+  ]);
+});

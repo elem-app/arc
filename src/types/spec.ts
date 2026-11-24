@@ -29,7 +29,7 @@ export function isUnionMemberSpec(spec: {
   );
 }
 
-/** Guarantee declared by an Artifact cell or channel. */
+/** Guarantee declared by an artifact cell or channel. */
 export type ArtifactSpec = { type: "artifact" };
 
 /** Non-negative integer guarantee declared by an `Index()` channel. */
@@ -39,7 +39,7 @@ export type IndexSpec = { type: "index" };
 export type DialogCursorSpec = { type: "dialogCursor" };
 
 /**
- * Immediate element guarantees supported by Arc arrays: scalar, union, Artifact,
+ * Immediate element guarantees supported by Arc arrays: scalar, union, artifact,
  * or struct. Every struct element is a complete record.
  */
 export type ArrayElementSpec =
@@ -48,21 +48,6 @@ export type ArrayElementSpec =
   | ArtifactSpec
   | StructSpec;
 
-/** Element guarantee of an array whose values may be semantically observed. */
-export type ObservableElementSpec = ScalarSpec | UnionSpec | StructSpec;
-
-/** Array guarantee whose values may be semantically observed. */
-export type ObservableArraySpec = {
-  type: "array";
-  element: ObservableElementSpec;
-};
-
-/** One-level stored Artifact-array guarantee. */
-export type ArtifactArraySpec = {
-  type: "array";
-  element: ArtifactSpec;
-};
-
 /** Authored array guarantee. */
 export type ArraySpec = {
   type: "array";
@@ -70,10 +55,15 @@ export type ArraySpec = {
 };
 
 /**
+ * Guarantee declared by one field of a struct.
+ */
+export type StructFieldSpec = ObservableCellSpec;
+
+/**
  * Named-field record guarantee whose fields are recursively observable. A
  * value carries exactly the declared fields, each with a concrete value.
  */
-export type StructSpec = StructShape<ObservableFieldSpec>;
+export type StructSpec = StructShape<StructFieldSpec>;
 
 /**
  * Guarantee declared by a semantically observable cell.
@@ -81,20 +71,15 @@ export type StructSpec = StructShape<ObservableFieldSpec>;
 export type ObservableCellSpec =
   | ScalarSpec
   | UnionSpec
-  | ObservableArraySpec
+  | ArtifactSpec
+  | ArraySpec
   | StructSpec;
 
-/**
- * Guarantee declared by one field of an observable struct. A cell and a struct
- * field admit the same observable guarantees.
- */
-export type ObservableFieldSpec = ObservableCellSpec;
-
 /** Guarantee declared by a local-only cell. */
-export type LocalCellSpec = DialogCursorSpec | ArtifactSpec;
+export type LocalCellSpec = DialogCursorSpec;
 
 /** Read/write guarantee declared by an Arc cell. */
-export type CellSpec = ObservableCellSpec | ArtifactArraySpec | LocalCellSpec;
+export type CellSpec = ObservableCellSpec | LocalCellSpec;
 
 /** Read/write guarantee declared by an Arc channel. */
 export type ChannelSpec =
@@ -155,36 +140,22 @@ export type SpecViolation = {
 export function isObservableCellSpec(
   spec: CellSpec,
 ): spec is ObservableCellSpec {
-  return (
-    spec.type !== "dialogCursor" &&
-    spec.type !== "artifact" &&
-    (spec.type !== "array" || spec.element.type !== "artifact")
-  );
+  return spec.type !== "dialogCursor";
 }
 
 /** Whether a channel guarantee may declare a struct field. */
-export function isObservableFieldSpec(
-  spec: ChannelSpec,
-): spec is ObservableFieldSpec {
+export function isStructFieldSpec(spec: ChannelSpec): spec is StructFieldSpec {
   switch (spec.type) {
-    case "artifact":
     case "dialogCursor":
     case "index":
       return false;
-    case "array":
-      return spec.element.type !== "artifact";
     default:
       return true;
   }
 }
 
 export function isSettableCellSpec(spec: CellSpec): boolean {
-  return (
-    isObservableCellSpec(spec) ||
-    spec.type === "array" ||
-    spec.type === "dialogCursor" ||
-    spec.type === "artifact"
-  );
+  return isObservableCellSpec(spec) || spec.type === "dialogCursor";
 }
 
 /** Projects a cell guarantee into the corresponding channel-shaped guarantee. */
@@ -207,7 +178,7 @@ export function cellSpecToChannelSpec(spec: CellSpec): ChannelSpec {
     case "array":
       return {
         type: "array",
-        element: arrayElementSpecToChannelSpec(spec.element),
+        element: arrayElementSpecOf(spec.element),
       };
     case "struct":
       return structSpecOf(spec);
@@ -218,7 +189,7 @@ export function cellSpecToChannelSpec(spec: CellSpec): ChannelSpec {
 export function fieldSpecAt(
   spec: StructSpec,
   path: readonly string[],
-): ObservableFieldSpec | undefined {
+): StructFieldSpec | undefined {
   return fieldAtPath(spec, path, (field) =>
     field.type === "struct" ? field : undefined,
   );
@@ -238,30 +209,23 @@ export function structSpecOf(spec: StructSpec): StructSpec {
 }
 
 /** Projects one struct field declaration into its bare value guarantee. */
-export function fieldSpecOf(spec: ObservableFieldSpec): ObservableFieldSpec {
+export function fieldSpecOf(spec: StructFieldSpec): StructFieldSpec {
   switch (spec.type) {
     case "union":
       return unionSpecOf(spec);
     case "struct":
       return structSpecOf(spec);
     case "array":
-      return { type: "array", element: observableElementSpecOf(spec.element) };
+      return { type: "array", element: arrayElementSpecOf(spec.element) };
+    case "artifact":
+      return { type: "artifact" };
     default:
       return scalarSpecOf(spec);
   }
 }
 
-function arrayElementSpecToChannelSpec(
-  spec: ArrayElementSpec,
-): ArrayElementSpec {
-  return spec.type === "artifact"
-    ? { type: "artifact" }
-    : observableElementSpecOf(spec);
-}
-
-function observableElementSpecOf(
-  spec: ObservableElementSpec,
-): ObservableElementSpec {
+function arrayElementSpecOf(spec: ArrayElementSpec): ArrayElementSpec {
+  if (spec.type === "artifact") return { type: "artifact" };
   return spec.type === "struct"
     ? structSpecOf(spec)
     : spec.type === "union"

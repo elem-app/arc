@@ -40,6 +40,12 @@ const reservedImportAliases = [
 
 describe("documents", () => {
   describe("doc.directive", () => {
+    it("doc.directive rejects a valid directive after a declaration", () => {
+      expect(() => parse('function Main() {} "arc";')).toThrow(
+        /Expected "arc" directive/,
+      );
+    });
+
     it("requires the Arc directive", () => {
       expect(() =>
         parse(`

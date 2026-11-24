@@ -31,10 +31,15 @@ function run(source: string, id: string, experimentalRewalk = false) {
   const document = experimentalRewalk
     ? withExperimentalRewalk(parse(source), "Main")
     : parse(source);
-  const runtime = new Runtime().add(id, document).init();
+  const createRuntime = () => new Runtime().add(id, document).init();
+  const runtime = createRuntime();
   const seeded = runtime.newTraversal(arc(id, "Main"));
   seeded.phase = "entered";
-  return { runtime, brief: startRun(runtime, [seeded], EMPTY_DIALOG) };
+  return {
+    runtime,
+    createRuntime,
+    brief: startRun(runtime, [seeded], EMPTY_DIALOG),
+  };
 }
 
 function runTerminal(source: string, id: string, experimentalRewalk = false) {
@@ -298,7 +303,7 @@ function Main() {
     });
 
     it("preserves retained zero and input indices across filterMap suspension and deflection", () => {
-      const { runtime, brief } = run(
+      const { createRuntime, brief } = run(
         `
         "arc"; function Main() {
           let nums = Array(Num());
@@ -319,20 +324,18 @@ function Main() {
         "filter-map-resume",
       );
       expect(rootTraversal(brief).cells.out).toEqual([99]);
+      const fresh = createRuntime();
       const restored = actionProgress(
-        runtime.start(
-          JSON.parse(JSON.stringify(brief.traversals)),
-          EMPTY_DIALOG,
-        ),
+        fresh.start(JSON.parse(JSON.stringify(brief.traversals)), EMPTY_DIALOG),
       );
-      const done = progressTerminal(runtime, restored, {
+      const done = progressTerminal(fresh, restored, {
         move: "proceed",
         observations: {
           [restored.observations[0]!.id]: { status: "resolved", value: true },
         },
       });
       expect(rootTraversal(done).cells.out).toEqual([0, 2]);
-      const deflected = progressTerminal(runtime, brief, { move: "deflect" });
+      const deflected = progressTerminal(fresh, restored, { move: "deflect" });
       expect(deflected.outcome).toBe("deflected");
       expect(rootTraversal(deflected).cells.out).toEqual([99]);
     });
@@ -424,8 +427,11 @@ function Main() {
 function Main() {
   let nums = Array(Str());
   let out = Array(Str());
+  let visited = Bool();
+  visited.$set(false);
   nums.$set([]);
   nums.$map(() => {
+    visited.$set(true);
     span.result.$set(span.item);
   }, out);
 }
@@ -433,7 +439,10 @@ function Main() {
         "map-empty-input-arc",
       );
 
-      expect(rootTraversal(brief).cells.out).toEqual([]);
+      expect(rootTraversal(brief).cells).toMatchObject({
+        out: [],
+        visited: false,
+      });
     });
   });
 
@@ -855,9 +864,7 @@ function Main() {
       expect(rootTraversal(done).cells.out).toEqual(["kept"]);
     });
 
-    // Partial batch acknowledgement is dormant while instruction batching is
-    // disabled. The surrounding member-resume cases cover serial instructions.
-    it.skip("keeps partial instruction acknowledgement inside the current member", () => {
+    it("waits for each instruction before advancing the map member", () => {
       const { runtime, brief } = run(
         `
 "arc";
@@ -873,32 +880,28 @@ function Main() {
         "map-member-partial-instruction-ack-arc",
       );
 
-      expect(brief.instructions.map((item) => item.text)).toEqual([
-        "first 0",
-        "second 0",
-      ]);
-      const [firstId, secondId] = brief.instructions.map((item) => item.id);
-
-      const partial = progressBrief(runtime, brief, {
-        move: "proceed",
-        instructions: appliedInstructions(brief, [secondId!]),
-      });
-
-      // Member 0 remains the frontier until its omitted instruction resolves;
-      // member 1 cannot reuse and clear the callback's action slots yet.
-      expect(partial.instructions.map((item) => item.text)).toEqual([
-        "first 0",
-      ]);
-      expect(partial.instructions[0]!.id).toBe(firstId);
-
-      const nextMember = progressBrief(runtime, partial, {
-        move: "proceed",
-        instructions: appliedInstructions(partial),
-      });
-      expect(nextMember.instructions.map((item) => item.text)).toEqual([
-        "first 1",
-        "second 1",
-      ]);
+      let pending = brief;
+      const issued = new Set<string>();
+      for (const text of ["first 0", "second 0", "first 1", "second 1"]) {
+        expect(pending.instructions.map((item) => item.text)).toEqual([text]);
+        const id = pending.instructions[0]!.id;
+        expect(issued.has(id)).toBe(false);
+        issued.add(id);
+        const waiting = progressBrief(runtime, pending, { move: "proceed" });
+        expect(waiting.instructions).toEqual(pending.instructions);
+        if (text === "second 1") {
+          const done = progressTerminal(runtime, waiting, {
+            move: "proceed",
+            instructions: appliedInstructions(waiting),
+          });
+          expect(done.outcome).toBe("covered");
+        } else {
+          pending = progressBrief(runtime, waiting, {
+            move: "proceed",
+            instructions: appliedInstructions(waiting),
+          });
+        }
+      }
     });
 
     it("preserves an inherited instruction hook while the member awaits application", () => {
@@ -943,7 +946,7 @@ function Main() {
   describe("map.json-restart", () => {
     it("resumes effects-only map and filterMap after a completed member", () => {
       for (const method of ["$map", "$filterMap"]) {
-        const { runtime, brief } = run(
+        const { createRuntime, brief } = run(
           `"arc"; function Main() {
             let items = Array(Num());
             let total = Num();
@@ -958,12 +961,13 @@ function Main() {
           "effects-only-restart",
         );
         expect(rootTraversal(brief).cells.total).toBe(1);
+        const fresh = createRuntime();
         const restored = startRun(
-          runtime,
+          fresh,
           JSON.parse(JSON.stringify(brief.traversals)),
           EMPTY_DIALOG,
         );
-        const done = progressTerminal(runtime, restored, {
+        const done = progressTerminal(fresh, restored, {
           move: "proceed",
           observations: {
             [restored.observations[0]!.id]: { status: "resolved", value: true },
@@ -1129,7 +1133,7 @@ function Main() {
     );
 
     it("round-trips span-backed enter links while a member's child is blocked", () => {
-      const { runtime, brief } = run(
+      const { createRuntime, brief } = run(
         `
 "arc";
 function Main() {
@@ -1139,13 +1143,13 @@ function Main() {
   nums.$map(
     () => {
       $enter(newcopy(Op), {
-        args: { input: span.item },
+        args: { input: span.item, index: span.index },
         returns: { output: span.result },
       });
     },
     out,
   );
-  function Op(args = { input: Str() }, returns = { output: Str() }) {
+  function Op(args = { input: Str(), index: Index() }, returns = { output: Str() }) {
     let answer = Str();
     $observeOrAsk(answer);
     this.effects = () => {
@@ -1162,7 +1166,16 @@ function Main() {
       const revived = JSON.parse(
         JSON.stringify(brief.traversals),
       ) as ArcTraversalSet;
-      const revivedBrief = actionProgress(runtime.start(revived, EMPTY_DIALOG));
+      const runtime = createRuntime();
+      const child = revived[0]!.ephemeralChildren[0]!;
+      expect(child.enterChannels.args).toEqual({
+        input: { kind: "value", value: "x" },
+        index: { kind: "value", value: 0 },
+      });
+      expect(child.enterChannels.returns.output).toMatchObject({
+        kind: "spanResult",
+      });
+      const revivedBrief = startRun(runtime, revived, EMPTY_DIALOG);
       expect(revivedBrief.observations).toHaveLength(1);
 
       const done = progressTerminal(runtime, revivedBrief, {
@@ -1373,7 +1386,7 @@ function Main() {
     });
 
     it("resumes a blocked member across a JSON round-trip and commits field results", () => {
-      const { runtime, brief } = run(
+      const { createRuntime, runtime, brief } = run(
         `
 "arc";
 function Main() {
@@ -1403,9 +1416,10 @@ function Main() {
       expect(mapState?.kind === "map" && mapState.map?.results).toBe(
         "req.labels",
       );
-      const revivedBrief = actionProgress(runtime.start(revived, EMPTY_DIALOG));
+      const fresh = createRuntime();
+      const revivedBrief = actionProgress(fresh.start(revived, EMPTY_DIALOG));
 
-      const done = progressTerminal(runtime, revivedBrief, {
+      const done = progressTerminal(fresh, revivedBrief, {
         move: "proceed",
         observations: {
           [revivedBrief.observations[0]!.id]: {
@@ -1614,15 +1628,18 @@ function Main() {
       ).toThrow(/span\.result.*args source/);
     });
 
-    it("rejects span.item bound as a returns sink", () => {
-      expect(() =>
-        parse(
-          mapSource(
-            `nums.$map(() => { $enter(newcopy(Op), { args: { input: span.item }, returns: { output: span.item } }); }, out);`,
+    it.each(["item", "index"])(
+      "map.rejections rejects span.%s as a returns sink",
+      (member) => {
+        expect(() =>
+          parse(
+            mapSource(
+              `nums.$map(() => { $enter(newcopy(Op), { args: { input: span.item }, returns: { output: span.${member} } }); }, out);`,
+            ),
           ),
-        ),
-      ).toThrow(/span\.item.*returns sink/);
-    });
+        ).toThrow(`cannot bind span.${member} to a returns sink`);
+      },
+    );
 
     it("rejects an $unset of the receiver inside the callback", () => {
       expect(() =>
@@ -2292,3 +2309,89 @@ describe("Union map members", () => {
     expect(rootTraversal(missing.brief).cells.output).toBeUndefined();
   });
 });
+
+it("map.value-transform retains the old receiver until its last member commits", () => {
+  const { runtime, createRuntime, brief } = run(
+    `"arc"; function Main() {
+    let rows = Array(Struct({ name: Str() }));
+    let answer = Str();
+    rows.$set([{name:"a"}, {name:"b"}]);
+    rows.$map(() => {
+      span.result.$set({name: fmt(span.index)});
+      if (span.index == 1) { $observeOrAsk(answer); }
+    }, rows);
+  }`,
+    "same-receiver",
+  );
+  expect(rootTraversal(brief).cells.rows).toEqual([
+    { name: "a" },
+    { name: "b" },
+  ]);
+  const arena = Object.values(rootTraversal(brief).frame.actionStates).find(
+    (state) => state?.kind === "map",
+  );
+  if (arena?.kind !== "map" || !arena.map)
+    throw new Error("Expected second pending member");
+  expect(arena.map.pinnedInput).toEqual([{ name: "a" }, { name: "b" }]);
+  expect(arena.map.terminals).toEqual([{ name: "0" }]);
+  expect(arena.map.staged).toMatchObject({ set: true, value: { name: "1" } });
+  const saved = JSON.parse(JSON.stringify(brief.traversals));
+  const retry = progressBrief(runtime, brief, { move: "proceed" });
+  Object.assign(arena.map.pinnedInput[0]!, { name: "changed input" });
+  Object.assign(arena.map.terminals[0]!, { name: "changed output" });
+  if (!arena.map.staged?.set) throw new Error("Expected a staged record");
+  Object.assign(arena.map.staged.value!, { name: "changed staged" });
+  const nextArena = Object.values(rootTraversal(retry).frame.actionStates).find(
+    (state) => state?.kind === "map",
+  );
+  expect(nextArena).toMatchObject({
+    map: {
+      pinnedInput: [{ name: "a" }, { name: "b" }],
+      terminals: [{ name: "0" }],
+      staged: { value: { name: "1" } },
+    },
+  });
+  const fresh = createRuntime();
+  const restored = startRun(fresh, saved, EMPTY_DIALOG);
+  const done = progressTerminal(fresh, restored, {
+    move: "proceed",
+    observations: {
+      [restored.observations[0]!.id]: { status: "resolved", value: "go" },
+    },
+  });
+  expect(rootTraversal(done).cells.rows).toEqual([
+    { name: "0" },
+    { name: "1" },
+  ]);
+  const deflected = progressTerminal(fresh, restored, { move: "deflect" });
+  expect(deflected.outcome).toBe("deflected");
+  expect(rootTraversal(deflected).cells.rows).toEqual([
+    { name: "a" },
+    { name: "b" },
+  ]);
+});
+
+it.each(["$map", "$filterMap"])(
+  "map.json-restart rejects retained output in an effects-only %s",
+  (method) => {
+    const { createRuntime, brief } = run(
+      `"arc"; function Main() {
+    let values = Array(Str()); let ready = Bool();
+    values.$set(["a","b"]); values.${method}(() => { if (span.index == 1) { $observe(ready); } });
+  }`,
+      "effects-only-corruption",
+    );
+    const saved = JSON.parse(
+      JSON.stringify(brief.traversals),
+    ) as ArcTraversalSet;
+    const state = Object.values(saved[0]!.frame.actionStates).find(
+      (state) => state?.kind === "map",
+    );
+    if (state?.kind !== "map" || !state.map) throw new Error("Missing arena");
+    expect(state.map.nextIndex).toBe(1);
+    state.map.terminals.push("unexpected");
+    expect(() => createRuntime().start(saved, EMPTY_DIALOG)).toThrow(
+      /Invalid persisted traversal state/,
+    );
+  },
+);

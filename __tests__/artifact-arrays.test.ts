@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { hmd } from "../src/host-utils/index.js";
 import { analyzeDocument, parse, validate } from "../src/parser/index.js";
-import type {
-  ArrayValue as RuntimeArrayValue,
-  PrimitiveArrayValue as RuntimePrimitiveArrayValue,
-} from "../src/runtime/index.js";
 import {
   isPrimitiveArrayValue,
   Runtime,
@@ -13,12 +9,10 @@ import {
 } from "../src/runtime/index.js";
 import type {
   ArcTraversalSet,
-  ArrayElementSpec,
-  ArrayValue,
-  ArtifactArrayCell,
-  ArtifactArraySpec,
+  ArrayCell,
   HostModuleSpec,
-  PrimitiveArrayValue,
+  ObservationGroupReport,
+  ObservationReport,
 } from "../src/types/index.js";
 import { createArtifactValue } from "../src/types/value.js";
 
@@ -49,18 +43,11 @@ function hostModules(
 }
 
 describe("Artifact arrays", () => {
-  it("artifact-array.type-ownership exports stored and primitive array domains from public barrels", () => {
-    const element: ArrayElementSpec = { type: "artifact" };
-    const spec: ArtifactArraySpec = { type: "array", element };
-    const stored: ArrayValue = [createArtifactValue("stored.md")];
-    const runtimeStored: RuntimeArrayValue = stored;
-    const observed: PrimitiveArrayValue = ["plain", 1, true];
-    const runtimeObserved: RuntimePrimitiveArrayValue = observed;
-
-    expect(spec).toEqual({ type: "array", element: { type: "artifact" } });
-    expect(runtimeStored).toEqual([createArtifactValue("stored.md")]);
-    expect(isPrimitiveArrayValue(runtimeStored)).toBe(false);
-    expect(isPrimitiveArrayValue(runtimeObserved)).toBe(true);
+  it("classifies primitive arrays and rejects arrays containing an Artifact", () => {
+    expect(isPrimitiveArrayValue(["plain", 1, true])).toBe(true);
+    expect(
+      isPrimitiveArrayValue(["plain", createArtifactValue("stored.md")]),
+    ).toBe(false);
   });
 
   it("artifact-array.declaration parses cell and channel specs and rejects invalid element forms", () => {
@@ -85,7 +72,7 @@ function Main(
     });
     expect(() =>
       parse(`"arc"; function Main() { let values = Array(Artifact("x.md")); }`),
-    ).toThrow(/Artifact\(\) element takes no arguments/);
+    ).toThrow(/config must be an object literal/);
     expect(() =>
       parse(
         `"arc"; function Main(args = { values: Array(Array(Artifact())) }) {}`,
@@ -99,7 +86,7 @@ function Main(
     ).toThrow(/scalar, Union, Artifact, or Struct cell constructor/);
   });
 
-  it("artifact-array.public-ir rejects declaration metadata on Artifact elements through validate and Runtime.add", () => {
+  it("artifact-array.public-ir restricts Artifact initializers to named cells through validate and Runtime.add", () => {
     const document = parse(`
 "arc";
 function Main(args = { input: Array(Artifact()) }) {
@@ -107,24 +94,24 @@ function Main(args = { input: Array(Artifact()) }) {
 }
 `);
     const root = document.roots[0]!;
-    (root.cells[0] as ArtifactArrayCell).element = {
+    (root.cells[0] as ArrayCell).element = {
       type: "artifact",
-      observing: { kind: "literal", value: "invalid" },
+      initializer: { kind: "literal", value: "invalid" },
     } as never;
     (root.signature!.args.input as { element: object }).element = {
       type: "artifact",
-      initializer: { kind: "literal", value: "invalid" },
+      observing: { kind: "literal", value: "invalid" },
     };
 
     expect(validate(document)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           code: "INVALID_SPEC",
-          message: expect.stringContaining("observing"),
+          message: expect.stringContaining("initializer"),
         }),
         expect.objectContaining({
           code: "INVALID_SPEC",
-          message: expect.stringContaining("initializer"),
+          message: expect.stringContaining("observing"),
         }),
       ]),
     );
@@ -133,27 +120,32 @@ function Main(args = { input: Array(Artifact()) }) {
     );
   });
 
-  it("artifact-array.observation rejects whole, indexed, grouped, and observe-or-ask targets", () => {
-    const statements = [
-      "$observe(values);",
-      "$observe(values[0]);",
-      "$observe({ values });",
-      "$observeOrAsk(values);",
-      "$observeOrAsk(values[0]);",
-      "$observeOrAsk({ values });",
-    ];
-    for (const statement of statements) {
-      expect(() =>
-        parse(`
-"arc";
-function Main() {
-  let values = Array(Artifact());
-  values.$set([Artifact("one.md")]);
-  ${statement}
-}
-`),
-      ).toThrow(/requires an observable cell/);
-    }
+  it("artifact-array.observation briefs and replaces an existing Artifact element", () => {
+    const document = parse(`"arc"; function Main() {
+      let paths = Array(Artifact({ observing: "Which path?" }));
+      paths.$set([Artifact("keep"), Artifact("./old")]);
+      $observeOrAsk(paths[1]);
+    }`);
+    const runtime = new Runtime().add("indexed-artifact", document).init();
+    const brief = actionProgress(
+      runtime.enterArc(arc("indexed-artifact", "Main"), EMPTY_DIALOG),
+    );
+    const item = brief.observations[0]!;
+    expect(item).toMatchObject({
+      question: "Which path?",
+      meta: { type: "artifact" },
+      currentValue: { $path: "./old" },
+    });
+    const done = progressTerminal(runtime, brief, {
+      move: "proceed",
+      observations: {
+        [item.id]: { status: "resolved", value: { $path: "." } },
+      },
+    });
+    expect(rootTraversal(done).cells.paths).toEqual([
+      { $path: "keep" },
+      { $path: "." },
+    ]);
   });
 
   it("artifact-array.dead-read reports never-assigned and read-before-set arrays without flagging initialized Artifacts", () => {
@@ -793,3 +785,56 @@ function Main() {
     ]);
   });
 });
+
+it.each(["whole", "group"])(
+  "act.observe-array retries %s Artifact arrays atomically and commits a complete answer",
+  (target) => {
+    const document = parse(`"arc"; function Main() {
+    let paths = Array(Artifact()); let count = Num();
+    paths.$set([Artifact("old")]); count.$set(3); $observeOrAsk(${target === "whole" ? "paths" : "{ paths, count }"});
+  }`);
+    const runtime = new Runtime().add("artifact-ask", document).init();
+    const brief = actionProgress(
+      runtime.enterArc(arc("artifact-ask", "Main"), EMPTY_DIALOG),
+    );
+    const id = brief.observations[0]!.id;
+    const report = (
+      paths: ObservationReport,
+    ): ObservationReport | ObservationGroupReport =>
+      target === "whole"
+        ? paths
+        : { fields: { paths, count: { status: "resolved", value: 7 } } };
+    const invalid = progressBrief(runtime, brief, {
+      move: "proceed",
+      observations: {
+        [id]: report({
+          status: "resolved",
+          value: [{ $path: "candidate" }, { wrong: true }],
+        }),
+      },
+    });
+    expect(invalid.issues).toContainEqual(
+      expect.objectContaining({ kind: "invalid-item", briefId: id }),
+    );
+    expect(rootTraversal(invalid).cells).toMatchObject({
+      paths: [{ $path: "old" }],
+      count: 3,
+    });
+    const pending = progressBrief(runtime, invalid, {
+      move: "proceed",
+      observations: { [id]: report({ status: "unknown" }) },
+    });
+    expect(pending.observations.map((item) => item.id)).toEqual([id]);
+    expect(rootTraversal(pending).cells.paths).toEqual([{ $path: "old" }]);
+    const done = progressTerminal(runtime, pending, {
+      move: "proceed",
+      observations: {
+        [id]: report({ status: "resolved", value: [{ $path: "new" }] }),
+      },
+    });
+    expect(rootTraversal(done).cells).toMatchObject({
+      paths: [{ $path: "new" }],
+      count: target === "whole" ? 3 : 7,
+    });
+  },
+);

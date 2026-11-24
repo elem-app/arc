@@ -31,7 +31,7 @@ import {
   type ArrayElementSpec,
   type CellSpec,
   type ChannelSpec,
-  type ObservableFieldSpec,
+  type StructFieldSpec,
 } from "../types/spec.js";
 import {
   classifyArtifactPath,
@@ -65,11 +65,7 @@ let declarationScope: DeclarationScopeFrame[] = [];
 let mapItemScope: (ArrayElementSpec | undefined)[] = [];
 
 /** Spec a parse-time reference resolves to through the declaration scope. */
-type ScopedSpec =
-  | CellSpec
-  | ChannelSpec
-  | ObservableFieldSpec
-  | ArrayElementSpec;
+type ScopedSpec = CellSpec | ChannelSpec | StructFieldSpec | ArrayElementSpec;
 
 /** Parses `body` with one node's cell and channel declarations in scope. */
 export function withDeclarationScope<T>(

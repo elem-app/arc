@@ -56,6 +56,7 @@ import type {
   NodeReadSet,
   NodeSignature,
   Observable,
+  ObservableArtifact,
   ObservableScalar,
   ObservableStruct,
   ObservableUnion,
@@ -82,7 +83,6 @@ import {
   getChannelSpec,
   isArrayCell,
   isObservableCell,
-  isScalarCell,
   isValueExpressionCell,
   mapResultsCell,
   mapResultsLabel,
@@ -92,20 +92,19 @@ import {
 import { invokeSegKey, nodeSegKey } from "../types/runtime.js";
 import type {
   ArrayElementSpec,
-  ArtifactSpec,
   CellSpec,
   ChannelSpec,
   HostModuleSpec,
   NumberObserveAsConstraint,
-  ObservableFieldSpec,
+  StructFieldSpec,
   StructSpec,
 } from "../types/spec.js";
 import {
   cellSpecToChannelSpec,
   fieldSpecAt,
   isObservableCellSpec,
-  isObservableFieldSpec,
   isSettableCellSpec,
+  isStructFieldSpec,
   isUnionMemberSpec,
 } from "../types/spec.js";
 import type { PayloadValue, StructValue } from "../types/value.js";
@@ -821,9 +820,13 @@ function parseNodeBody(
           `Unknown cell for observing assignment: ${member.object}`,
         );
       }
-      if (cell.type !== "union" && !isScalarCell(cell)) {
+      if (
+        cell.type !== "union" &&
+        cell.type !== "artifact" &&
+        !isUnionMemberSpec(cell)
+      ) {
         throw new Error(
-          `${member.object}.observing is only supported for scalar observable cells and Union cells`,
+          `${member.object}.observing is only supported for scalar, Artifact, and Union cells`,
         );
       }
       if (cell.observing !== undefined) {
@@ -1157,7 +1160,7 @@ function parseStructChannelSpec(
   ) {
     throw new Error(`${owner} Struct() channel spec takes one field object`);
   }
-  const fields: Record<string, ObservableFieldSpec> = {};
+  const fields: Record<string, StructFieldSpec> = {};
   for (const property of fieldsArg.properties) {
     if (
       property.type === "SpreadElement" ||
@@ -1183,7 +1186,7 @@ function parseStructChannelSpec(
       throw new Error(`${owner} Struct() repeats field ${name}`);
     }
     const field = parseChannelSpec(property.value, `${owner}.${name}`);
-    if (!isObservableFieldSpec(field)) {
+    if (!isStructFieldSpec(field)) {
       throw new Error(
         `${owner}.${name} must be a scalar, Union, observable array, or Struct`,
       );
@@ -1509,7 +1512,7 @@ function applyElementId(
 /**
  * Inputs to one declaration-parsing pass. The shape pass (`expressions:
  * false`) collects each declaration's spec without parsing its `observing`
- * templates or Artifact initializer; the expression pass parses them with the
+ * templates or artifact initializer; the expression pass parses them with the
  * node's declarations in scope.
  */
 type DeclarationParseContext = {
@@ -1567,25 +1570,29 @@ function parseCellDeclarations(
     if (callee.type !== "Identifier") continue;
 
     if (callee.name === "Artifact") {
-      if (declaration.init.arguments.length === 0) {
-        cells.push({
-          name: id.name,
-          type: "artifact",
-          loc: locOf(id),
-        });
-        continue;
+      const args = declaration.init.arguments;
+      const hasPath = args.length > 0 && args[0]?.type !== "ObjectExpression";
+      if (args.length > (hasPath ? 2 : 1)) {
+        throw new Error(
+          `Artifact ${id.name} takes an optional path and optional config`,
+        );
       }
-      if (!context.expressions) {
-        cells.push({ name: id.name, type: "artifact", loc: locOf(id) });
-        continue;
-      }
-      const initializer = parseArtifactConstructCall(
-        declaration.init,
-        `Artifact ${id.name}`,
-        context.hostModules,
-        true,
+      const config = parseCellConfig(
+        id.name,
+        "Artifact",
+        args[hasPath ? 1 : 0],
+        context,
       );
-      if (containsBriefableExpression(initializer)) {
+      const initializer =
+        hasPath && context.expressions
+          ? parseArtifactConstructCall(
+              { ...declaration.init, arguments: args.slice(0, 1) },
+              `Artifact ${id.name}`,
+              context.hostModules,
+              true,
+            )
+          : undefined;
+      if (initializer && containsBriefableExpression(initializer)) {
         throw new Error(
           `Artifact ${id.name} path cannot contain judge() or host call expressions`,
         );
@@ -1593,7 +1600,8 @@ function parseCellDeclarations(
       cells.push({
         name: id.name,
         type: "artifact",
-        initializer,
+        ...config,
+        ...(initializer && { initializer }),
         loc: locOf(id),
       });
       continue;
@@ -1629,21 +1637,7 @@ function parseCellDeclarations(
         declaration.init.arguments,
         context,
       );
-      if (element.type === "artifact") {
-        cells.push({
-          name: id.name,
-          type: "array",
-          element: { type: "artifact" },
-          loc: locOf(id),
-        });
-      } else {
-        cells.push({
-          name: id.name,
-          type: "array",
-          element,
-          loc: locOf(id),
-        });
-      }
+      cells.push({ name: id.name, type: "array", element, loc: locOf(id) });
       continue;
     }
 
@@ -1733,17 +1727,15 @@ function parseStructFieldDeclaration(
   }
   if (callee.type === "Identifier" && callee.name === "Array") {
     const element = parseArrayElementSpec(owner, expression.arguments, context);
-    if (element.type === "artifact") {
-      throw new Error(
-        `Struct field ${owner} cannot hold Artifact elements; Struct fields must be observable`,
-      );
-    }
     return { type: "array", element };
+  }
+  if (callee.type === "Identifier" && callee.name === "Artifact") {
+    return parseArtifactField(expression, owner, context);
   }
   const scalar = parseScalarConstructorSpec(expression, owner, context);
   if (!scalar) {
     throw new Error(
-      `Struct field ${owner} must be a scalar, Union, observable Array, or Struct constructor`,
+      `Struct field ${owner} must be a scalar, Artifact, Union, observable Array, or Struct constructor`,
     );
   }
   return scalar;
@@ -1902,7 +1894,7 @@ function unionMemberCalls(
 
 /**
  * Parses the single element constructor of an `Array(elementCell)` declaration
- * into a scalar, union, Artifact, or struct element. The element must be a constructed
+ * into a scalar, union, artifact, or struct element. The element must be a constructed
  * cell: a bare constructor (`Array(Str)`), a nested array, extra arguments, or
  * any other constructor are all rejected.
  */
@@ -1910,7 +1902,7 @@ function parseArrayElementSpec(
   cellName: string,
   args: readonly (acorn.Expression | acorn.SpreadElement)[],
   context: DeclarationParseContext,
-): ObservableScalar | ObservableUnion | ObservableStruct | ArtifactSpec {
+): ObservableScalar | ObservableUnion | ObservableStruct | ObservableArtifact {
   const arg = args[0];
   if (args.length !== 1 || !arg || arg.type === "SpreadElement") {
     throw new Error(
@@ -1926,12 +1918,7 @@ function parseArrayElementSpec(
     throw new Error(`Array cell ${cellName} cannot nest arrays`);
   }
   if (arg.callee.type === "Identifier" && arg.callee.name === "Artifact") {
-    if (arg.arguments.length !== 0) {
-      throw new Error(
-        `Array cell ${cellName} Artifact() element takes no arguments`,
-      );
-    }
-    return { type: "artifact" };
+    return parseArtifactField(arg, `${cellName}[]`, context);
   }
   if (arg.callee.type === "Identifier" && arg.callee.name === "Union") {
     return parseUnionDeclaration(arg, `${cellName}[]`, context);
@@ -1946,6 +1933,19 @@ function parseArrayElementSpec(
     );
   }
   return element;
+}
+
+function parseArtifactField(
+  call: acorn.CallExpression,
+  owner: string,
+  context: DeclarationParseContext,
+): ObservableArtifact {
+  if (call.arguments.length > 1)
+    throw new Error(`Artifact ${owner} takes only an optional config`);
+  return {
+    type: "artifact",
+    ...parseCellConfig(owner, "Artifact", call.arguments[0], context),
+  };
 }
 
 function parseCellConfig(
@@ -4399,7 +4399,7 @@ function validateDeflectionTarget(
  */
 type ResolvedCellTargetSpec =
   | { kind: "direct"; spec: CellSpec }
-  | { kind: "field"; spec: ObservableFieldSpec }
+  | { kind: "field"; spec: StructFieldSpec }
   | { kind: "decorated"; spec: ArrayElementSpec };
 
 function cellTargetRoot(target: CellTarget): string {
@@ -4434,8 +4434,7 @@ function resolveCellTargetSpec(
 ): ResolvedCellTargetSpec | undefined {
   let resolved: ResolvedCellTargetSpec = { kind: "direct", spec: rootSpec };
   for (const accessor of accessors) {
-    const spec: CellSpec | ObservableFieldSpec | ArrayElementSpec =
-      resolved.spec;
+    const spec: CellSpec | StructFieldSpec | ArrayElementSpec = resolved.spec;
     if (spec.type === "struct") {
       const name =
         accessor.kind === "literal" && typeof accessor.value === "string"
@@ -4553,7 +4552,35 @@ function validateObserveTarget(
       message: `$${statement.kind}() requires an observable cell: ${formatCellTarget(statement.target)}`,
       loc: statement.loc,
     });
+  } else if (options.forbidArtifactSemanticRefs) {
+    validateInheritedQuestions(
+      targetSpec.spec,
+      statement.question !== undefined,
+      cells,
+      nodes,
+      issues,
+      options,
+    );
   }
+}
+
+/** A call override replaces the target question. Struct field questions still reach the host. */
+function validateInheritedQuestions(
+  target: Observable,
+  overridden: boolean,
+  cells: Cell[],
+  nodes: string[],
+  issues: ValidationIssue[],
+  options: ValidationOptions,
+): void {
+  const declaration = target.type === "array" ? target.element : target;
+  const questions = !overridden
+    ? observingQuestions(declaration)
+    : declaration.type === "struct"
+      ? Object.values(declaration.fields).flatMap(observingQuestions)
+      : [];
+  for (const question of questions)
+    validateSemanticString(question, cells, nodes, issues, options);
 }
 
 function validateObserveGroupTarget(
@@ -4580,6 +4607,15 @@ function validateObserveGroupTarget(
         message: `$${method}({ ... }) requires an observable cell: ${formatCellTarget(target)}`,
         loc: statement.loc,
       });
+    } else if (options.forbidArtifactSemanticRefs) {
+      validateInheritedQuestions(
+        targetSpec.spec,
+        false,
+        cells,
+        nodes,
+        issues,
+        options,
+      );
     }
   }
 }
@@ -6345,7 +6381,7 @@ function validateFieldReference(
   nodes: string[],
   issues: ValidationIssue[],
   options: ValidationOptions,
-): ObservableFieldSpec | undefined {
+): StructFieldSpec | undefined {
   const signature = options.references?.currentNode.signature;
   const receiver = field.receiver;
   let receiverSpec: ChannelSpec | CellSpec | ArrayElementSpec | undefined;

@@ -1302,6 +1302,9 @@ function Main() {
       const first = startRun(runtime, [seeded], EMPTY_DIALOG);
       expect(first.instructions.map((item) => item.text)).toEqual(["A"]);
 
+      expect(rootTraversal(first).cells.x).toBe(true);
+      expect(first.judgments).toHaveLength(1);
+
       // Resolve-before-rewalk: `A` resolves first (so it is skipped on the
       // re-walk), and only then does the enclosing body SEG re-walk under the
       // hook-mutated `x`, letting the earlier `B` branch reach. `B` alone — not

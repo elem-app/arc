@@ -262,10 +262,11 @@ function Main() {
     });
 
     it("retains earlier pins and accrues later expressions after a direct write", () => {
-      const runtime = new Runtime()
-        .add(
-          "pin-write-advance-arc",
-          parse(`
+      const createRuntime = () =>
+        new Runtime()
+          .add(
+            "pin-write-advance-arc",
+            parse(`
 "arc";
 
 function Main() {
@@ -278,8 +279,9 @@ function Main() {
   }
 }
 `),
-        )
-        .init();
+          )
+          .init();
+      const runtime = createRuntime();
       const seeded = runtime.newTraversal(arc("pin-write-advance-arc", "Main"));
       seeded.phase = "entered";
 
@@ -296,8 +298,19 @@ function Main() {
 
       expect(advanced.judgments).toHaveLength(0);
       expect(advanced.instructions.map((item) => item.text)).toEqual(["ready"]);
+      const rebuilt = createRuntime();
+      const restored = startRun(
+        rebuilt,
+        JSON.parse(JSON.stringify(advanced.traversals)),
+        EMPTY_DIALOG,
+      );
+      expect(restored.judgments).toEqual([]);
+      expect(restored.instructions.map((item) => item.id)).toEqual(
+        advanced.instructions.map((item) => item.id),
+      );
+      expect(rootTraversal(restored).cells.ready).toBe(true);
       const afterEntries = Object.values(
-        rootTraversal(advanced).frame.pinTapes?.[nodeSegKey("body")] ?? {},
+        rootTraversal(restored).frame.pinTapes?.[nodeSegKey("body")] ?? {},
       ).flat();
       expect(afterEntries.length).toBeGreaterThan(beforeEntries.length);
       expect(afterEntries).toContainEqual(

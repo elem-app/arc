@@ -7,7 +7,6 @@ import { fieldAtPath, type StructShape, type UnionShape } from "./shape.js";
 import {
   isObservableCellSpec,
   isSettableCellSpec,
-  type ArtifactArraySpec,
   type ArtifactSpec,
   type ChannelSpec,
   type DialogCursorSpec,
@@ -326,7 +325,7 @@ export type HostCall = {
   loc?: SourceRange;
 };
 
-/** Constructs one exact Artifact value at the expression's evaluation site. */
+/** Constructs one exact artifact value at the expression's evaluation site. */
 export type ArtifactConstructExpression = {
   kind: "artifact";
   path: ValueExpression;
@@ -417,18 +416,25 @@ export type ObservableScalar = ScalarSpec & {
   observing?: SemanticString;
 };
 
+/** An artifact declaration with an optional workspace-path question. */
+export type ObservableArtifact = ArtifactSpec & { observing?: SemanticString };
+
 /** A union declaration with ordered members and one observation question. */
 export type ObservableUnion = UnionShape<ScalarSpec> & {
   observing?: SemanticString;
 };
 
 /**
- * Observable array declaration with one scalar, union, or struct element guarantee.
+ * Observable array declaration with one scalar, artifact, union, or struct element guarantee.
  * Every element of a struct array is a complete record.
  */
 export type ObservableArray = {
   type: "array";
-  element: ObservableScalar | ObservableUnion | ObservableStruct;
+  element:
+    | ObservableScalar
+    | ObservableArtifact
+    | ObservableUnion
+    | ObservableStruct;
 };
 
 /**
@@ -442,6 +448,7 @@ export type ObservableStruct = StructShape<Observable> & {
 /** Declaration of a cell, struct field, or array element that can be observed. */
 export type Observable =
   | ObservableScalar
+  | ObservableArtifact
   | ObservableUnion
   | ObservableArray
   | ObservableStruct;
@@ -483,9 +490,9 @@ type CellBase = {
 export type ScalarCell = ObservableScalar & CellBase;
 
 /**
- * Observable array cell declaration with one scalar, union, or struct element guarantee.
+ * Observable array cell declaration with one scalar, artifact, union, or struct element guarantee.
  */
-export type ObservableArrayCell = ObservableArray & CellBase;
+export type ArrayCell = ObservableArray & CellBase;
 
 /** Observable union cell declaration with one value admitted by its members. */
 export type UnionCell = ObservableUnion & CellBase;
@@ -496,30 +503,25 @@ export type StructCell = ObservableStruct & CellBase;
 /** Observable cell declaration visible in the lexical scope of a node. */
 export type ObservableCell =
   | ScalarCell
+  | ArtifactCell
   | UnionCell
-  | ObservableArrayCell
+  | ArrayCell
   | StructCell;
-
-/** Stored, readable, and settable Artifact-array declaration. */
-export type ArtifactArrayCell = ArtifactArraySpec & CellBase;
-
-/** Array declaration with scalar, union, struct, or Artifact elements. */
-export type ArrayCell = ObservableArrayCell | ArtifactArrayCell;
 
 /** Dialog-cursor cell declaration: a stored coordinate into the visible dialog. */
 export type DialogCursorCell = DialogCursorSpec & CellBase;
 
 /** Artifact cell declaration, not the cell's stored runtime value. */
-export type ArtifactCell = ArtifactSpec &
+export type ArtifactCell = ObservableArtifact &
   CellBase & {
     initializer?: ArtifactConstructExpression;
   };
 
 /** Local-only cell declaration that cannot be semantically observed. */
-export type LocalCell = DialogCursorCell | ArtifactCell;
+export type LocalCell = DialogCursorCell;
 
 /** Cell declaration visible in the lexical scope of a node. */
-export type Cell = ObservableCell | ArtifactArrayCell | LocalCell;
+export type Cell = ObservableCell | LocalCell;
 
 export function isObservableCell(cell: Cell): cell is ObservableCell {
   return isObservableCellSpec(cell);
@@ -529,45 +531,18 @@ export function isArrayCell(cell: Cell): cell is ArrayCell {
   return cell.type === "array";
 }
 
-/** An observable declaration whose spec and metadata are scalar-shaped. */
-export function isScalarCell(cell: Cell): cell is ScalarCell {
-  return (
-    isObservableCell(cell) &&
-    cell.type !== "union" &&
-    cell.type !== "array" &&
-    cell.type !== "struct"
-  );
-}
-
 export function isArtifactCell(cell: Cell): cell is ArtifactCell {
   return cell.type === "artifact";
 }
 
 /** A cell that `$set(...)` and `$unset(...)` may target. */
-export function isSettableCell(
-  cell: Cell,
-): cell is
-  | ObservableCell
-  | ArtifactArrayCell
-  | DialogCursorCell
-  | ArtifactCell {
+export function isSettableCell(cell: Cell): cell is Cell {
   return isSettableCellSpec(cell);
 }
 
 /** A cell that may be read as a value expression. */
-export function isValueExpressionCell(
-  cell: Cell,
-): cell is
-  | ObservableCell
-  | ArtifactArrayCell
-  | DialogCursorCell
-  | ArtifactCell {
-  return (
-    isObservableCell(cell) ||
-    cell.type === "array" ||
-    cell.type === "dialogCursor" ||
-    cell.type === "artifact"
-  );
+export function isValueExpressionCell(cell: Cell): cell is Cell {
+  return isObservableCell(cell) || cell.type === "dialogCursor";
 }
 
 /** Passive semantic observation. */

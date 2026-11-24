@@ -9,7 +9,13 @@
 import { describe, expect, it } from "vitest";
 
 import { parse, stampElementIds, validate } from "../src/parser/index.js";
-import { Runtime, toNodeRefParts } from "../src/runtime/index.js";
+import {
+  Runtime,
+  toArcRef,
+  toArcRefParts,
+  toNodeRef,
+  toNodeRefParts,
+} from "../src/runtime/index.js";
 import {
   cloneValueExpression,
   instructionBatchSignature,
@@ -351,4 +357,25 @@ function Main() {
       ).toBe(true);
     });
   });
+});
+
+it("doc.element-ids moves nested IDs with their enclosing statement", () => {
+  const ids = (prefix: string) =>
+    bodyIds(
+      parse(`"arc"; function Main() {
+    ${prefix} invoke(() => { $instruct("child"); });
+  }`),
+    );
+  expect(ids("")).toEqual(["body/0", "body/0/0"]);
+  expect(ids('$instruct("before");')).toEqual(["body/0", "body/1", "body/1/0"]);
+});
+
+it("doc.element-ids round-trips public Arc and node refs", () => {
+  const source = "org:area/50%";
+  const path = ["Main", "Child#body/0"];
+  expect(toArcRefParts(toArcRef(source, "Main"))).toEqual({
+    source,
+    identifier: "Main",
+  });
+  expect(toNodeRefParts(toNodeRef(source, path))).toEqual({ source, path });
 });

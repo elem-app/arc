@@ -1328,6 +1328,7 @@ export type {
   ActionPoisonReason,
   ActionReport,
   ArrayObservationMeta,
+  ArtifactObservationMeta,
   HostCallBrief,
   HostCallReport,
   InstructionBrief,

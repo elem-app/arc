@@ -486,3 +486,17 @@ function Main() {
     expect(rootTraversal(first).phase).toBe("entered");
   });
 });
+
+it("cfg.guidance uses the interrupted node's guidance on catch work", () => {
+  const runtime = runtimeFor(
+    '"arc"; function Main() { this.guidance = "review"; this.catchInterruption = () => judge("resume?"); $instruct("work"); }',
+  );
+  const original = enter(runtime);
+  const pending = progressBrief(runtime, original, {
+    move: "interrupt",
+    interruption: { id: "offline" },
+  });
+  expect(pending.judgments).toMatchObject([
+    { question: "resume?", guidance: "review" },
+  ]);
+});
