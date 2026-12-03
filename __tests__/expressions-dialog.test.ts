@@ -143,12 +143,14 @@ function Main() {
     let lhs = Bool();
     let rhs = Bool();
     let label = Str();
+    let inspected = Union([Num(), Str()]);
     let artifactPath = Str();
     let artifact = Artifact("initial.md");
 
     if (args.ready == true && returns.topic == "metal") {
       $instruct(\`logical over channels\`);
     }
+    if (inspected.satisfies(Num())) { $instruct("numeric"); }
     if (!flag) {
       $instruct(\`unary\`);
     }
@@ -186,10 +188,11 @@ function Main() {
           "rhs",
           "label",
           "artifactPath",
+          "inspected",
           "level",
         ]),
       );
-      expect(readSet.cells).toHaveLength(7);
+      expect(readSet.cells).toHaveLength(8);
       expect(readSet.nodeIdentifiers).toContain("Sibling");
       expect(readSet.channels).toContainEqual({
         namespace: "args",
@@ -1274,6 +1277,108 @@ describe("Union operations", () => {
     seeded.phase = "entered";
     return { runtime, seeded };
   }
+
+  it("expr.satisfies branches on concrete admission across writes and unset", () => {
+    const { runtime, seeded } = run(`
+      let x = Union([Num(), Str()]); let next = Num(); let checks = Array(Bool());
+      checks.$set([x.satisfies(Num())]);
+      x.$set(9); if (x.satisfies(Num())) { next.$set(x + 1); }
+      checks.$set([checks[0], x.satisfies(Num())]);
+      x.$set("9"); if (x.satisfies(Num())) { next.$set(x + 1); }
+      let stringChecks = Array(Bool()); stringChecks.$set([x.satisfies(Num()), x.satisfies(Str())]);
+      x.$unset(); let missing = Bool(); missing.$set(x.satisfies(Str()));
+    `);
+    const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
+    expect(brief.issues).toEqual([]);
+    expect(rootTraversal(brief).cells).toMatchObject({
+      checks: [false, true],
+      next: 10,
+      stringChecks: [false, true],
+      missing: false,
+    });
+  });
+
+  it("expr.satisfies admits overlapping alternatives in either order and applies recursive write guarantees", () => {
+    for (const members of [
+      'Enum(["low", "high"]), Str()',
+      'Str(), Enum(["low", "high"])',
+    ]) {
+      const { runtime, seeded } = run(`
+        let x = Union([${members}]); let n = RangedInt(1, 10);
+        let record = Struct({ rows: Array(Union([Str(), Num()])) });
+        let file = Artifact("notes.md"); let cursor = Dialog.Cursor(); let flag = Bool(); let checks = Array(Bool());
+        x.$set("low"); n.$set(20.5); flag.$set(false); cursor.$set(Dialog.cursor);
+        record.$set({ rows: ["low", 2] });
+        checks.$set([x.satisfies(Str()), x.satisfies(Enum(["low", "high"])), x.satisfies(Union([Num(), Str()])),
+          n.satisfies(Num()), n.satisfies(Index()), flag.satisfies(Bool()), file.satisfies(Artifact()),
+          cursor.satisfies(Dialog.Cursor()), record.satisfies(Struct({ rows: Array(Union([Str(), Num()])) })),
+          record.satisfies(Struct({ rows: Array(Str()) }))]);
+        x.$set("other"); let other = Bool(); other.$set(x.satisfies(Enum(["low", "high"])));
+      `);
+      const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
+      expect(brief.issues).toEqual([]);
+      expect(rootTraversal(brief).cells).toMatchObject({
+        checks: [true, true, true, true, false, true, true, true, true, false],
+        other: false,
+      });
+    }
+  });
+
+  it("expr.satisfies reads fields indexed elements and map items through their current values", () => {
+    const { runtime, seeded } = run(`
+      let record = Struct({ hour: Union([Num(), Str()]) }); let missing = Bool(); let present = Bool();
+      let hours = Array(Union([Num(), Str()])); let i = Num(); let element = Bool(); let flags = Array(Bool());
+      missing.$set(record.hour.satisfies(Num())); record.$set({ hour: 9 }); present.$set(record.hour.satisfies(Num()));
+      hours.$set(["9", 9]); i.$set(1); element.$set(hours[i].satisfies(Index()));
+      hours.$map(() => span.result.$set(span.item.satisfies(Num())), flags);
+    `);
+    const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
+    expect(brief.issues).toEqual([]);
+    expect(rootTraversal(brief).cells).toMatchObject({
+      missing: false,
+      present: true,
+      element: true,
+      flags: [false, true],
+    });
+    for (const [setup, reasonCode] of [
+      ["", "unset-value"],
+      ["hours.$set([]);", "array-index-out-of-range"],
+    ] as const) {
+      const invalid = run(
+        `let hours = Array(Num()); let ok = Bool(); ${setup} ok.$set(hours[0].satisfies(Num()));`,
+      );
+      expect(
+        startTerminal(invalid.runtime, [invalid.seeded], EMPTY_DIALOG).issues,
+      ).toContainEqual(expect.objectContaining({ reasonCode }));
+    }
+  });
+
+  it("expr.satisfies validates static specs and scoped receivers while preserving host operations", () => {
+    for (const operand of [
+      "x.satisfies()",
+      "x.satisfies(Num(), Str())",
+      "x.satisfies(x)",
+      "x.satisfies(Num({ observing: 'n' }))",
+      "x.satisfies(RangedInt(1, 3))",
+      "x.satisfies(Struct({ a: Array(Index()) }))",
+      "x.satisfies(Enum([]))",
+      "unknown.satisfies(Num())",
+      "args.missing.satisfies(Num())",
+      "span.item.satisfies(Num())",
+    ]) {
+      expect(() =>
+        parse(
+          `"arc"; function Main() { let x = Num(); let ok = Bool(); ok.$set(${operand}); }`,
+        ),
+      ).toThrow();
+    }
+    const document = parse(
+      `"arc"; import H from "host:example"; function Main() { let ok = Bool(); ok.$set(H.api.satisfies(42)); }`,
+    );
+    expect(document.roots[0]!.statements[0]).toMatchObject({
+      value: { kind: "host-call", operation: "satisfies", target: ["api"] },
+    });
+  });
 
   it("union.runtime equality is symmetric across covered alternatives and preserves Enum string equality", () => {
     const { runtime, seeded } = run(`

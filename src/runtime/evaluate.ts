@@ -1270,11 +1270,9 @@ function computeCompoundValueExpression(
       accum,
     );
     if (right.status === "blocked") return right;
-    const lhs = requireArithmeticNumber(left.value, expression.op, "left");
-    const rhs = requireArithmeticNumber(right.value, expression.op, "right");
     return {
       status: "resolved",
-      value: evaluateArithmetic(expression.op, lhs, rhs),
+      value: evaluateArithmetic(expression.op, left.value, right.value),
     };
   }
   if (expression.kind === "logical") {
@@ -1551,6 +1549,19 @@ function computeLocalExpression(
       return { status: "resolved", value: expression.value };
     case "cell":
       return resolvedCellRead(expression.name, traversal, accum);
+    case "satisfies": {
+      const result = evaluateLocalExpression(
+        expression.receiver,
+        traversal,
+        node,
+        accum,
+      );
+      if (result.status === "blocked") return result;
+      return {
+        status: "resolved",
+        value: admitValue(expression.spec, result.value).admitted,
+      };
+    }
     case "isUnset":
       return {
         status: "resolved",
@@ -1698,11 +1709,7 @@ function computeLocalExpression(
       if (right.status === "blocked") return right;
       return {
         status: "resolved",
-        value: evaluateArithmetic(
-          expression.op,
-          requireArithmeticNumber(left.value, expression.op, "left"),
-          requireArithmeticNumber(right.value, expression.op, "right"),
-        ),
+        value: evaluateArithmetic(expression.op, left.value, right.value),
       };
     }
     case "numericUnary": {
@@ -2529,9 +2536,31 @@ function requireArithmeticNumber(
 
 function evaluateArithmetic(
   op: ArithmeticOperator,
-  left: number,
-  right: number,
-): number {
+  leftValue: EvaluatedValue,
+  rightValue: EvaluatedValue,
+): number | PayloadValue[] {
+  if (op === "+") {
+    if (leftValue === undefined || rightValue === undefined) {
+      const side = leftValue === undefined ? "left" : "right";
+      throw runtimeError(
+        "unset-value",
+        `Unset value cannot be used as the ${side} operand of +`,
+      );
+    }
+    if (Array.isArray(leftValue) && Array.isArray(rightValue))
+      return leftValue.concat(rightValue);
+    if (
+      (typeof leftValue !== "number" && typeof rightValue !== "number") ||
+      Array.isArray(leftValue) ||
+      Array.isArray(rightValue)
+    )
+      throw runtimeError(
+        "invalid-addition-operands",
+        "Addition requires two numbers or two arrays",
+      );
+  }
+  const left = requireArithmeticNumber(leftValue, op, "left");
+  const right = requireArithmeticNumber(rightValue, op, "right");
   switch (op) {
     case "+":
       return left + right;

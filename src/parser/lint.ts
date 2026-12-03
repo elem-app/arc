@@ -686,6 +686,9 @@ function collectExpressionReads(
     case "isUnset":
       into.add(expression.cell);
       return;
+    case "satisfies":
+      collectExpressionReads(expression.receiver, into);
+      return;
     case "regexTest":
       collectExpressionReads(expression.target, into);
       return;

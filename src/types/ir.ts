@@ -142,10 +142,10 @@ export type EnterTarget = {
 /** Boolean-producing comparison operators allowed in Arc source. */
 export type ComparisonOperator = "==" | "!=" | ">" | ">=" | "<" | "<=";
 
-/** Numeric binary operators allowed in Arc source. */
+/** Arithmetic operators. Binary + also concatenates two arrays. */
 export type ArithmeticOperator = "+" | "-" | "*" | "/" | "%";
 
-/** A binary numeric expression at either the local or general value stratum. */
+/** A binary arithmetic expression at either the local or general value stratum. */
 export interface ArithmeticExpression<TExpression> {
   kind: "arithmetic";
   op: ArithmeticOperator;
@@ -237,10 +237,18 @@ export function mapResultsLabel(target: MapResultsTarget): string {
   return [mapResultsCell(target) ?? "", ...target.path].join(".");
 }
 
+/** Tests the current value of a reference against a concrete write guarantee. */
+export type SatisfiesExpression = {
+  kind: "satisfies";
+  receiver: FieldReceiver | FieldReference;
+  spec: ChannelSpec;
+};
+
 /** Expressions the runtime resolves locally. */
 export type LocalExpression =
   | LiteralExpression
   | SlotReference
+  | SatisfiesExpression
   | { kind: "isUnset"; cell: string }
   | { kind: "channelIsUnset"; namespace: ChannelNamespace; key: string }
   | FieldReference

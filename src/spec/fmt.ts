@@ -8,6 +8,7 @@ import {
   type ArtifactValue,
   type PrimitiveValue,
 } from "../types/value.js";
+import { arrayMemberProducers } from "./array-operands.js";
 import type {
   Admission,
   CoherenceJudgment,
@@ -191,6 +192,14 @@ function evidenceShape(evidence: ProducerEvidence): Shape {
       return {
         kind: "alternatives",
         alternatives: evidence.alternatives.map(evidenceShape),
+      };
+    case "concatenation":
+      return {
+        kind: "list",
+        element: {
+          kind: "alternatives",
+          alternatives: arrayMemberProducers(evidence).map(evidenceShape),
+        },
       };
     case "array":
       return { kind: "array", elements: evidence.elements.map(evidenceShape) };

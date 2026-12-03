@@ -65,6 +65,49 @@ function stripIds(value: unknown): void {
 }
 
 describe("Element ids", () => {
+  it("expr.satisfies owns cloned references and specs and includes them in hook signatures", () => {
+    const expression = (receiver: string, spec: string) => {
+      const document = parse(`"arc"; function Main() {
+        let row = Struct({ x: Str(), y: Str() });
+        $instructLoop("work", { resolveWhen: () => { return row.${receiver}.satisfies(${spec}); } });
+      }`);
+      const node = document.roots[0]!;
+      const action = node.statements[0];
+      if (action?.kind !== "instruction")
+        throw new Error("Expected instruction");
+      const hook = action.resolveWhen?.[0];
+      if (hook?.kind !== "return" || hook.value?.kind !== "satisfies")
+        throw new Error("Expected satisfies hook");
+      return {
+        guard: hook.value,
+        signature: instructionBatchSignature(node, action),
+      };
+    };
+    const spec = 'Array(Enum(["a", "b"]))';
+    const { guard, signature } = expression("x", spec);
+    const clone = cloneValueExpression(guard);
+    expect(clone).toEqual(guard);
+    if (
+      guard.receiver.kind !== "field" ||
+      guard.spec.type !== "array" ||
+      guard.spec.element.type !== "enum"
+    )
+      throw new Error("Expected field receiver and Array(Enum) spec");
+    guard.receiver.path[0] = "changed";
+    guard.spec.element.values[0] = "changed";
+    expect(clone).toMatchObject({
+      receiver: { path: ["x"] },
+      spec: { element: { values: ["a", "b"] } },
+    });
+    expect(signature).not.toBe(expression("y", spec).signature);
+    expect(signature).not.toBe(
+      expression("x", 'Array(Enum(["b", "a"]))').signature,
+    );
+    expect(expression("x", "Struct({ a: Num(), b: Bool() })").signature).toBe(
+      expression("x", "Struct({ b: Bool(), a: Num() })").signature,
+    );
+  });
+
   describe("expr.artifact-construction", () => {
     it("artifact.construct cloning preserves the path subtree", () => {
       const expression: ArtifactConstructExpression = {

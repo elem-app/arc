@@ -18,6 +18,7 @@ import {
   type HostCallArgument,
   type LocalExpression,
   type NodeSignature,
+  type SatisfiesExpression,
   type SemanticString,
   type SlotReference,
   type SourceRange,
@@ -37,6 +38,7 @@ import {
   classifyArtifactPath,
   describeArtifactPathIssue,
 } from "../types/value.js";
+import { parseChannelSpec } from "./spec.js";
 import { parseTarget, type TargetParseContext } from "./targets.js";
 
 export type ExpressionParseContext = {
@@ -170,6 +172,19 @@ function parseSlotReference(
   return undefined;
 }
 
+/** Resolves a cell, channel, map item, or projection in a value reference position. */
+function parseValueReference(
+  node: acorn.Expression,
+  availableHostModules: ReadonlyMap<string, string>,
+  context?: ExpressionParseContext,
+): FieldReceiver | FieldReference | undefined {
+  return (
+    parseFieldReference(node, availableHostModules, context) ??
+    parseSlotReference(node, availableHostModules) ??
+    parseElementReceiver(node, availableHostModules, context)
+  );
+}
+
 /**
  * Parses a member chain whose receiver is a Struct-declared cell, channel,
  * Struct array element, or `span.item` into a field reference. Dot access and
@@ -187,11 +202,11 @@ export function parseFieldReference(
   }
   const name = staticFieldName(node);
   if (name === undefined) return undefined;
-  const object = node.object;
-  const parent =
-    parseFieldReference(object, availableHostModules, context) ??
-    parseSlotReference(object, availableHostModules) ??
-    parseElementReceiver(object, availableHostModules, context);
+  const parent = parseValueReference(
+    node.object,
+    availableHostModules,
+    context,
+  );
   if (!parent) return undefined;
   const receiverSpec =
     parent.kind === "field"
@@ -369,6 +384,41 @@ export function getBlockStatements(node: acorn.Statement): acorn.Statement[] {
   return node.type === "BlockStatement" ? node.body : [node];
 }
 
+function parseSatisfies(
+  node: acorn.CallExpression,
+  availableHostModules: ReadonlyMap<string, string>,
+  context?: ExpressionParseContext,
+): SatisfiesExpression | undefined {
+  const callee = node.callee;
+  if (
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    callee.property.type !== "Identifier" ||
+    callee.property.name !== "satisfies" ||
+    callee.object.type === "Super"
+  )
+    return undefined;
+  const receiver = parseValueReference(
+    callee.object,
+    availableHostModules,
+    context,
+  );
+  if (!receiver) return undefined;
+  const [argument] = node.arguments;
+  if (
+    node.arguments.length !== 1 ||
+    !argument ||
+    argument.type === "SpreadElement"
+  ) {
+    throw new Error("satisfies() requires one spec constructor");
+  }
+  return {
+    kind: "satisfies",
+    receiver,
+    spec: parseChannelSpec(argument, "satisfies()"),
+  };
+}
+
 export function expressionToLocalExpression(
   node: acorn.Expression,
   availableHostModules: ReadonlyMap<string, string> = new Map(),
@@ -520,6 +570,8 @@ export function expressionToLocalExpression(
     }
   }
   if (node.type === "CallExpression") {
+    const satisfies = parseSatisfies(node, availableHostModules, context);
+    if (satisfies) return satisfies;
     if (
       node.callee.type === "MemberExpression" &&
       node.callee.object.type === "Identifier" &&
@@ -811,6 +863,8 @@ export function parseExpression(
   }
 
   if (node.type === "CallExpression") {
+    const satisfies = parseSatisfies(node, availableHostModules, context);
+    if (satisfies) return satisfies;
     if (node.callee.type === "Identifier" && node.callee.name === "fmt") {
       const value = node.arguments[0];
       if (

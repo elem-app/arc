@@ -2716,6 +2716,13 @@ describe("Union channel bindings", () => {
       if (valid) expect(() => parse(document)).not.toThrow();
       else expect(() => parse(document)).toThrow(/ENTER_CHANNEL_INCOMPATIBLE/);
     }
+    expect(() =>
+      parse(`"arc"; function Main() {
+      let x = Union([Num(), Str()]); x.$set(9);
+      if (x.satisfies(Num())) { $enter(Op, { args: { n: x } }); }
+      function Op(args = { n: Num() }) {}
+    }`),
+    ).toThrow(/ENTER_CHANNEL_INCOMPATIBLE/);
     const caller = parse(
       `"arc"; import { Op } from "union-provider"; function Main() { let value = ${union}; value.$set(9); $enter(Op, { args: { value: value } }); }`,
     );

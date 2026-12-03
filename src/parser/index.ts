@@ -7,6 +7,7 @@ import {
   hostParameterValueSpec,
 } from "../spec/host-parameters.js";
 import {
+  additionRule,
   arithmeticRule,
   artifactPathRule,
   booleanRule,
@@ -18,6 +19,7 @@ import {
   judgeProducerLanding,
   numIsFiniteRule,
   type ProducerContext,
+  producerGuaranteesArray,
   producerGuaranteesArtifact,
   resolveHostOperation,
   resolveProducer,
@@ -97,14 +99,12 @@ import type {
   HostModuleSpec,
   NumberObserveAsConstraint,
   StructFieldSpec,
-  StructSpec,
 } from "../types/spec.js";
 import {
   cellSpecToChannelSpec,
   fieldSpecAt,
   isObservableCellSpec,
   isSettableCellSpec,
-  isStructFieldSpec,
   isUnionMemberSpec,
 } from "../types/spec.js";
 import type { PayloadValue, StructValue } from "../types/value.js";
@@ -145,6 +145,7 @@ import {
   lintNodeStatements,
   lintRootArc,
 } from "./lint.js";
+import { parseChannelSpec, unionMemberCalls } from "./spec.js";
 import { type EnclosingNode, parseTarget } from "./targets.js";
 
 const HOST_MODULE_SOURCE_PREFIX = "host:";
@@ -1007,195 +1008,6 @@ function parseChannelSchema(
   return schema;
 }
 
-/**
- * Parses one channel spec constructor: `Bool()`, `Str()`, `Enum([...])`,
- * `Num()`, `Artifact()`, `Dialog.Cursor()`, `Index()`, or
- * `Array(elementSpec)`.
- * Observation configuration is not part of channel compatibility, so a config
- * argument is rejected. Nested arrays are rejected as they are for cells.
- */
-function parseChannelSpec(
-  expression: acorn.Expression | acorn.Pattern,
-  owner: string,
-): ChannelSpec {
-  if (expression.type !== "CallExpression") {
-    throw new Error(`${owner} must be a channel spec constructor`);
-  }
-  const callee = expression.callee;
-  if (
-    callee.type === "MemberExpression" &&
-    !callee.computed &&
-    callee.object.type === "Identifier" &&
-    callee.object.name === "Dialog" &&
-    callee.property.type === "Identifier"
-  ) {
-    if (callee.property.name !== "Cursor") {
-      throw new Error(
-        `${owner} unsupported Dialog channel: ${callee.property.name}`,
-      );
-    }
-    if (expression.arguments.length !== 0) {
-      throw new Error(`${owner} Dialog.Cursor() takes no arguments`);
-    }
-    return { type: "dialogCursor" };
-  }
-  if (callee.type !== "Identifier") {
-    throw new Error(`${owner} must be a channel spec constructor`);
-  }
-  const name = callee.name;
-  if (name === "Union") {
-    if (expression.arguments.length !== 1) {
-      throw new Error(`${owner} Union() channel spec takes one member array`);
-    }
-    const members = unionMemberCalls(expression.arguments[0], owner).map(
-      (member, index) => {
-        const spec = parseChannelSpec(member, `${owner} member ${index}`);
-        if (!isUnionMemberSpec(spec)) {
-          throw new Error(`${owner} Union members must be scalar specs`);
-        }
-        return spec;
-      },
-    );
-    return { type: "union", members };
-  }
-  if (name === "Artifact") {
-    if (expression.arguments.length !== 0) {
-      throw new Error(`${owner} Artifact() channel spec takes no arguments`);
-    }
-    return { type: "artifact" };
-  }
-  if (name === "Struct") {
-    return parseStructChannelSpec(expression, owner);
-  }
-  if (name === "Index") {
-    if (expression.arguments.length !== 0) {
-      throw new Error(`${owner} Index() takes no arguments`);
-    }
-    return { type: "index" };
-  }
-  if (name === "Bool") {
-    if (expression.arguments.length !== 0) {
-      throw new Error(`${owner} Bool() channel spec takes no configuration`);
-    }
-    return { type: "boolean" };
-  }
-  if (name === "Str") {
-    if (expression.arguments.length !== 0) {
-      throw new Error(`${owner} Str() channel spec takes no configuration`);
-    }
-    return { type: "string" };
-  }
-  if (name === "Num") {
-    if (expression.arguments.length !== 0) {
-      throw new Error(`${owner} Num() channel spec takes no configuration`);
-    }
-    return { type: "number" };
-  }
-  if (name === "Enum") {
-    const arg = expression.arguments[0];
-    if (
-      expression.arguments.length !== 1 ||
-      !arg ||
-      arg.type !== "ArrayExpression"
-    ) {
-      throw new Error(
-        `${owner} Enum() channel spec requires a single array literal`,
-      );
-    }
-    const values = arg.elements.map((element) => {
-      if (
-        !element ||
-        element.type !== "Literal" ||
-        typeof element.value !== "string"
-      ) {
-        throw new Error(`${owner} Enum() channel spec requires string values`);
-      }
-      return element.value;
-    });
-    return { type: "enum", values };
-  }
-  if (name === "RangedInt") {
-    throw new Error(
-      `${owner} RangedInt() is observation shorthand and cannot declare a channel; use Num()`,
-    );
-  }
-  if (name === "Array") {
-    const arg = expression.arguments[0];
-    if (
-      expression.arguments.length !== 1 ||
-      !arg ||
-      arg.type === "SpreadElement"
-    ) {
-      throw new Error(
-        `${owner} Array() channel spec takes one element constructor`,
-      );
-    }
-    const element = parseChannelSpec(arg, `${owner} element`);
-    if (element.type === "array") {
-      throw new Error(`${owner} Array() channel spec cannot nest arrays`);
-    }
-    if (element.type === "index" || element.type === "dialogCursor") {
-      throw new Error(
-        `${owner} Array() element must be a scalar, Union, Artifact, or Struct channel type`,
-      );
-    }
-    return { type: "array", element };
-  }
-  throw new Error(`${owner} unsupported channel spec: ${name}`);
-}
-
-/**
- * Parses a `Struct({ ... })` channel spec. Fields use bare channel constructors
- * for scalars, unions, observable arrays, and nested structs.
- */
-function parseStructChannelSpec(
-  expression: acorn.CallExpression,
-  owner: string,
-): StructSpec {
-  const fieldsArg = expression.arguments[0];
-  if (
-    expression.arguments.length !== 1 ||
-    !fieldsArg ||
-    fieldsArg.type !== "ObjectExpression"
-  ) {
-    throw new Error(`${owner} Struct() channel spec takes one field object`);
-  }
-  const fields: Record<string, StructFieldSpec> = {};
-  for (const property of fieldsArg.properties) {
-    if (
-      property.type === "SpreadElement" ||
-      property.computed ||
-      property.kind !== "init" ||
-      property.method
-    ) {
-      throw new Error(`${owner} Struct() fields must be named data properties`);
-    }
-    const name =
-      property.key.type === "Identifier"
-        ? property.key.name
-        : property.key.type === "Literal" &&
-            typeof property.key.value === "string"
-          ? property.key.value
-          : undefined;
-    if (name === undefined || !isStructFieldName(name)) {
-      throw new Error(
-        `${owner} Struct() has an invalid field name ${JSON.stringify(name ?? "<computed>")}`,
-      );
-    }
-    if (Object.hasOwn(fields, name)) {
-      throw new Error(`${owner} Struct() repeats field ${name}`);
-    }
-    const field = parseChannelSpec(property.value, `${owner}.${name}`);
-    if (!isStructFieldSpec(field)) {
-      throw new Error(
-        `${owner}.${name} must be a scalar, Union, observable array, or Struct`,
-      );
-    }
-    fields[name] = field;
-  }
-  return { type: "struct", fields };
-}
-
 function collectNewCopyNodeAliases(
   statements: Statement[],
 ): Node["newcopyAliases"] {
@@ -1870,26 +1682,6 @@ function parseScalarConstructorSpec(
   }
 
   return undefined;
-}
-
-/** Requires at least two constructed alternatives, preserving authored order. */
-function unionMemberCalls(
-  argument: acorn.Expression | acorn.SpreadElement | undefined,
-  owner: string,
-): acorn.CallExpression[] {
-  if (argument?.type !== "ArrayExpression" || argument.elements.length < 2) {
-    throw new Error(
-      `Union ${owner} requires an array of at least two member constructors`,
-    );
-  }
-  return argument.elements.map((member) => {
-    if (member?.type !== "CallExpression") {
-      throw new Error(
-        `Union ${owner} members must be constructed scalar specs`,
-      );
-    }
-    return member;
-  });
 }
 
 /**
@@ -6267,49 +6059,15 @@ function briefableExpressionLoc(
   }
 }
 
-/**
- * Whether an expression is confidently a whole-array value — an array cell
- * reference, an array-typed `args.*`/`returns.*` channel, an array literal, or a
- * conditional both of whose arms are arrays. Used to reject a whole array in
- * ordering, arithmetic, or boolean positions. Conservative: anything not
- * provably an array returns `false`, and its runtime evaluation still poisons on
- * misuse.
- */
 function expressionIsArray(
   expression: ValueExpression,
   cells: Cell[],
   signature: NodeSignature | undefined,
   options: ValidationOptions = {},
 ): boolean {
-  switch (expression.kind) {
-    case "arrayLiteral":
-      return true;
-    case "cell": {
-      const cell = findCell(cells, expression.name);
-      return !!cell && isArrayCell(cell);
-    }
-    case "channel":
-      return (
-        getChannelSpec(signature, expression.namespace, expression.key)
-          ?.type === "array"
-      );
-    case "conditional":
-      return (
-        expressionIsArray(expression.consequent, cells, signature, options) &&
-        expressionIsArray(expression.alternate, cells, signature, options)
-      );
-    case "host-call": {
-      const resolution = options.hostModules
-        ? resolveHostOperation(options.hostModules, expression)
-        : undefined;
-      return (
-        resolution?.kind === "resolved" &&
-        resolution.operation.returns?.type === "array"
-      );
-    }
-    default:
-      return false;
-  }
+  return producerGuaranteesArray(
+    resolveProducer(expression, producerContext(cells, signature, options)),
+  );
 }
 
 function expressionIsArtifact(
@@ -6492,6 +6250,9 @@ function validateExpression(
 ): void {
   const signature = options.references?.currentNode.signature;
   switch (expression.kind) {
+    case "satisfies":
+      validateExpression(expression.receiver, cells, nodes, issues, options);
+      return;
     case "arrayElementRead":
       validateArrayReference(
         expression.array,
@@ -6738,6 +6499,27 @@ function validateExpression(
     case "arithmetic":
       validateExpression(expression.left, cells, nodes, issues, options);
       validateExpression(expression.right, cells, nodes, issues, options);
+      if (expression.op === "+") {
+        const decision = additionRule.checkProducers(
+          expression.left,
+          expression.right,
+          producerContext(cells, signature, options),
+        );
+        if (decision.judgment.kind === "incompatible") {
+          issues.push(
+            decision.numericSide
+              ? {
+                  code: "NON_NUMERIC_ARITHMETIC_OPERAND",
+                  message: `Arithmetic operator + requires a numeric ${decision.numericSide} operand`,
+                }
+              : {
+                  code: "INVALID_ADDITION_OPERANDS",
+                  message: "Addition requires two numbers or two arrays",
+                },
+          );
+        }
+        return;
+      }
       checkNumericOperand(
         expression.left,
         expression.op,

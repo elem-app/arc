@@ -246,10 +246,10 @@ One-time writes admit the actual value: a numeric `meetingHour` can be written t
 
 Union observation asks for one value. Its question belongs to the whole union; member constructors cannot declare `observing`. Members may carry `observeAs`. A report is accepted when any member accepts it, including that member's `observeAs`. `observeAs` does not affect later writes or how the value is ordered. An explicit Enum answer is never inferred from an unknown outcome.
 
-Equality compares the value a union holds like any other value, so `meetingHour != "no_preference"` is true when `meetingHour` holds a number.
+Equality compares the value a union holds like any other value. To branch on what a destination spec accepts, test the value with `satisfies`.
 
 ```js
-if (!meetingHour.isUnset() && meetingHour != "no_preference") {
+if (meetingHour.satisfies(Num())) {
   nextHour.$set(meetingHour + 1);
 }
 ```
@@ -276,6 +276,7 @@ The element's `observing` is the per-item extraction question. An artifact eleme
 An array cell holds a whole list value and supports:
 
 - whole-value `$set(...)` and `$unset()`,
+- `items + more` to concatenate two arrays. For example, `items.$set(items + [item])` appends one element to a set array,
 - `items[index]` as an element-value read,
 - `items[index].$set(...)` as an existing-element cell write,
 - `items.length` as a non-negative-safe-integer read,
@@ -286,7 +287,7 @@ An action cell target is a lexical cell name followed by zero or more accesses i
 
 An element target must select an existing position. `$set(...)` replaces that element without changing its siblings. `$observe(items[i])` briefs and writes the element using its type and `observing` question. `$unset()` remains a whole-cell operation: `items[i].$unset()` is a parse error because array values are dense and have no unset element slots. An array literal takes its element type from the write that uses it, as in `items.$set(["a", "b"])` or `artifacts.$set([Artifact("a.md")])`, and each element is validated against that type before mutation.
 
-Equality and inequality compare arrays element by element, in order, and each pair of elements compares like any other two values. The shared unset-comparison rule applies (equality involving an unset array is `false`, inequality is `true`). Ordering, arithmetic, and boolean evaluation of a whole array are rejected.
+Equality and inequality compare arrays element by element, in order, and each pair of elements compares like any other two values. The shared unset-comparison rule applies (equality involving an unset array is `false`, inequality is `true`). Whole arrays support `+` for concatenation. Ordering, numeric operations, and boolean evaluation require other operand types.
 
 Indexing, targeting an element, or reading `length` on an unset array is a runtime error. An index must resolve to a non-negative safe integer and select an existing position; other values and positions outside the current array are runtime errors. Index expressions may use arithmetic over literals and locally available values, such as `items[i + 1]` and `items[i + 1].$set(value)`. They cannot contain a host call or another expression that requires host resolution.
 
@@ -336,6 +337,7 @@ Arc expressions are shared across value positions, including `if` tests, hook re
 
 - Value-bearing cell references — `interest`, `musicSurfaced`, `startedAt`
 - Array element and struct field reads — `items[i]`, `request.destination`, `people[i].name`
+- Array concatenation — `[1, 2] + [3]` yields `[1, 2, 3]`.
 - Numeric arithmetic — `subtotal + tax`, `distance / duration`, `i + 1`, `-offset`
 - Numeric finiteness checks — `Num.isFinite(arith)`
 - Comparisons — `interest >= "lukewarm"`, `ready == true`
@@ -346,17 +348,20 @@ Arc expressions are shared across value positions, including `if` tests, hook re
 - Value formatting — `fmt(request)`, `fmt(people, { array: { style: "json" } })`
 - Regex tests — `/pattern/flags.test(target)` (e.g., `/music|band/i.test(Dialog.lastUserMessage)`)
 - Cursor turn differences — `Dialog.cursor.userTurnsSince(startedAt)`, `endedAt.totalTurnsSince(startedAt)`
+- Value admission — `request.hour.satisfies(Num())`
 - Unset checks — `topic.isUnset()`, `startedAt.isUnset()`
 - Logical composition — `&&`, `||`, `!`
 - Ternary conditionals — `ready ? "continue" : "wait"`
 
-A **boolean position** — an `if` test, the operands of `&&`, `||`, and `!`, a ternary test, and a `this.trigger`, `this.catchDeflection`, `this.catchInterruption`, `resolveWhen`, or `deflectWhen` return — accepts only a boolean value, without coercion. A comparison, `Num.isFinite(...)`, `&&` / `||` / `!`, `judge(...)`, a regex `.test(...)`, `.isUnset()`, `this.deflection.escaped(...)`, and a set `Bool` cell are booleans; a `Str`, `Num`, `Enum`, `Dialog.Cursor`, artifact, array, or struct value is not, and must be compared explicitly — `count > 0`, never `count`.
+A **boolean position** — an `if` test, the operands of `&&`, `||`, and `!`, a ternary test, and a `this.trigger`, `this.catchDeflection`, `this.catchInterruption`, `resolveWhen`, or `deflectWhen` return — accepts only a boolean value, without coercion. A comparison, `x.satisfies(spec)`, `Num.isFinite(...)`, `&&` / `||` / `!`, `judge(...)`, a regex `.test(...)`, `.isUnset()`, `this.deflection.escaped(...)`, and a set `Bool` cell are booleans; a `Str`, `Num`, `Enum`, `Dialog.Cursor`, artifact, array, or struct value is not, and must be compared explicitly — `count > 0`, never `count`.
 
 A non-boolean value in a boolean position is rejected at parse time when its type is statically known, and poisons the traversal at runtime otherwise. An unset `Bool` used bare poisons the traversal too — its type passes the parse check, but there is no boolean to read — so either compare it (`== true` / `== false`, which are `false` on an unset cell) or ensure it is set before the bare read.
 
+`x.satisfies(spec)` returns true when `x` holds a value that the supplied spec accepts for a write. An unset value or a mismatch gives false. The receiver may be a named cell, a typed channel such as `args.hour` or `returns.hour`, a struct field, an array element, or `span.item`. Use one bare channel spec as the argument, for example `Num()`, `Enum(["low", "high"])`, or `Array(Str())`. A value may satisfy several specs. A field of an unset struct reads as unset. An invalid array access, such as indexing an unset array or reading past its end, raises the ordinary read error.
+
 #### Operators
 
-Operators combine cell values and literals into a result. Arc supports numeric arithmetic, comparisons, and logical operators.
+Operators combine cell values and literals into a result. Arc supports numeric arithmetic, array concatenation, comparisons, and logical operators.
 
 Every numeric literal must be finite. For example, `1e309` and `-1e309` are rejected.
 
@@ -371,7 +376,9 @@ Numeric arithmetic uses JavaScript number operations without JavaScript coercion
 | `%`       | remainder        |
 | unary `-` | numeric negation |
 
-Both operands of a binary arithmetic operator, and the operand of unary `-`, must be numbers. Arc does not coerce other values: a value known to be nonnumeric is an authoring error, while a nonnumeric value supplied dynamically poisons the traversal. `+` never concatenates strings. Normal JavaScript precedence and associativity apply.
+Binary `+` accepts two numbers or two arrays. On arrays it produces a fresh array with the left elements followed by the right elements, preserving order and duplicates. An empty array is the identity on either side. The operands may have different element types. For a typed array write, Arc checks each operand against the destination array spec. At runtime the write validates every member of the final array before storing it. For example, `[1] + ["x"]` can be written to `Array(Union([Num(), Str()]))`. Writing it to `Array(Num())` fails static validation.
+
+The other arithmetic operators require numeric operands. Operators use normal JavaScript precedence and associativity without operand coercion. An incompatible pair known before execution is an authoring error. A dynamically incompatible pair poisons the traversal.
 
 Division always uses ordinary numeric division: `6 / 3` is `2` and `5 / 2` is `2.5`, and either result may be written to a `Num` cell.
 
@@ -1144,7 +1151,7 @@ function Op(
 
 A node may declare `args`, `returns`, both, or neither; when both are present `args` precedes `returns`, and no other parameter name is admitted. Every `args` or `returns` channel used by a node must be declared in that node's signature.
 
-Each channel key has a type. A key's type is `Bool()`, `Str()`, `Enum(...)`, `Num()`, `Union(...)`, `Artifact()`, `Dialog.Cursor()`, `Array(elementSpec)`, or `Struct({ ... })`, with no observation config. `Array` accepts the same element specs as a cell array; nested channel arrays remain invalid. `Struct` accepts the same field specs as a struct cell. `Index()` is a channel-only non-negative-safe-integer refinement of `Num()` and cannot declare a cell or array element.
+Each channel key has a type. A key's type is `Bool()`, `Str()`, `Enum(...)`, `Num()`, `Union(...)`, `Artifact()`, `Dialog.Cursor()`, `Array(elementSpec)`, or `Struct({ ... })`, with no observation config. `Array` accepts the same element specs as a cell array; nested channel arrays remain invalid. `Struct` accepts the same field specs as a struct cell. `Index()` is a non-negative-safe-integer refinement of `Num()`. It declares a channel or serves as a `satisfies` argument, and cannot declare a cell or array element.
 
 `$enter(...)` and `$enterLoop(...)` bind caller cells to the target's keys:
 

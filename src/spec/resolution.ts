@@ -44,6 +44,7 @@ import {
   type PayloadValue,
   type PrimitiveValue,
 } from "../types/value.js";
+import { arrayMemberProducers } from "./array-operands.js";
 import { checkFmtEvidence, fmtValue } from "./fmt.js";
 import { hostParameterValueSpec } from "./host-parameters.js";
 
@@ -494,6 +495,7 @@ export type ProducerEvidence =
   | { kind: "fact"; fact: SourceFact }
   | { kind: "alternatives"; alternatives: ProducerEvidence[] }
   | { kind: "array"; elements: ProducerEvidence[] }
+  | { kind: "concatenation"; left: ProducerEvidence; right: ProducerEvidence }
   | { kind: "struct"; fields?: Record<string, ProducerEvidence> }
   | { kind: "dynamic" }
   | { kind: "unusable" };
@@ -584,9 +586,16 @@ export function resolveProducer(
     case "pendingState":
     case "nodeState":
       return resolvedFact(stringOperandRule.result);
+    case "arithmetic":
+      if (expression.op === "+")
+        return additionRule.checkProducers(
+          expression.left,
+          expression.right,
+          context,
+        ).result;
+      return resolvedFact(arithmeticRule.result);
     case "dialogTurnsSince":
     case "enterCount":
-    case "arithmetic":
     case "numericUnary":
       return resolvedFact(arithmeticRule.result);
     case "comparison":
@@ -594,6 +603,7 @@ export function resolveProducer(
     case "logical":
     case "unary":
     case "regexTest":
+    case "satisfies":
     case "isUnset":
     case "channelIsUnset":
     case "deflectionEscaped":
@@ -1006,8 +1016,14 @@ export function judgeProducerLanding(
           judgeProducerLanding(alternative, destination),
         ),
       );
+    case "concatenation":
+      if (destination.type !== "array") return INCOMPATIBLE;
+      return reduceAlternativeJudgments([
+        judgeProducerLanding(evidence.left, destination),
+        judgeProducerLanding(evidence.right, destination),
+      ]);
     case "array":
-      if (destination.type !== "array") return { kind: "incompatible" };
+      if (destination.type !== "array") return INCOMPATIBLE;
       return reduceAlternativeJudgments(
         evidence.elements.map((element) =>
           judgeProducerLanding(element, destination.element),
@@ -1099,6 +1115,93 @@ export const arithmeticRule = {
 
   result: { kind: "carrier", carrier: "number" } satisfies SourceFact,
 };
+
+type AdditionDecision = {
+  judgment: CoherenceJudgment;
+  result: ProducerEvidence;
+  numericSide?: "left" | "right";
+};
+
+function decideAddition(
+  left: ProducerEvidence,
+  right: ProducerEvidence,
+): AdditionDecision {
+  const lhs = stableFamily(left);
+  const rhs = stableFamily(right);
+  // Only a conditional spanning different domains needs branch-by-branch dispatch.
+  if (lhs === "dynamic" && left.kind === "alternatives")
+    return combineAdditionDecisions(
+      left.alternatives.map((member) => decideAddition(member, right)),
+    );
+  if (rhs === "dynamic" && right.kind === "alternatives")
+    return combineAdditionDecisions(
+      right.alternatives.map((member) => decideAddition(left, member)),
+    );
+  if (left.kind === "dynamic" && right.kind === "dynamic")
+    return { judgment: UNKNOWN, result: { kind: "dynamic" } };
+  if (lhs === "array" || rhs === "array") {
+    const arrayPair =
+      (lhs === "array" || left.kind === "dynamic") &&
+      (rhs === "array" || right.kind === "dynamic");
+    return {
+      judgment: !arrayPair
+        ? INCOMPATIBLE
+        : lhs === "array" && rhs === "array"
+          ? COMPATIBLE
+          : UNKNOWN,
+      result: { kind: "concatenation", left, right },
+    };
+  }
+
+  const leftNumber = judgeNumericEvidence(left);
+  const rightNumber = judgeNumericEvidence(right);
+  return {
+    judgment: reduceAlternativeJudgments([leftNumber, rightNumber]),
+    result: resolvedFact(arithmeticRule.result),
+    numericSide:
+      rhs === "number" && leftNumber.kind === "incompatible"
+        ? "left"
+        : lhs === "number" && rightNumber.kind === "incompatible"
+          ? "right"
+          : undefined,
+  };
+}
+
+function combineAdditionDecisions(
+  branches: AdditionDecision[],
+): AdditionDecision {
+  const invalid = branches.find(
+    (branch) => branch.judgment.kind === "incompatible",
+  );
+  if (invalid) return invalid;
+  return {
+    judgment: reduceAlternativeJudgments(
+      branches.map((branch) => branch.judgment),
+    ),
+    result: {
+      kind: "alternatives",
+      alternatives: branches.map((branch) => branch.result),
+    },
+  };
+}
+
+export const additionRule = {
+  checkProducers(
+    left: ValueExpression,
+    right: ValueExpression,
+    context: ProducerContext,
+  ): AdditionDecision {
+    return decideAddition(
+      resolveProducer(left, context),
+      resolveProducer(right, context),
+    );
+  },
+};
+
+/** Whether every successful value from the producer is an array. */
+export function producerGuaranteesArray(evidence: ProducerEvidence): boolean {
+  return stableFamily(evidence) === "array";
+}
 
 export type OperationViolation = {
   code: string;
@@ -1459,6 +1562,10 @@ function isEqualityOperand(evidence: ProducerEvidence): boolean {
       return false;
     case "alternatives":
       return evidence.alternatives.every(isEqualityOperand);
+    case "concatenation":
+      return (
+        isEqualityOperand(evidence.left) && isEqualityOperand(evidence.right)
+      );
     case "array":
       return evidence.elements.every(isEqualityOperand);
     case "struct":
@@ -1533,6 +1640,15 @@ function mayEqual(left: ProducerEvidence, right: ProducerEvidence): boolean {
     );
   }
   if (leftFamily === "array") {
+    if (left.kind === "concatenation" || right.kind === "concatenation") {
+      const lhs = arrayMemberProducers(left);
+      const rhs = arrayMemberProducers(right);
+      return (
+        !lhs.length ||
+        !rhs.length ||
+        lhs.some((a) => rhs.some((b) => mayEqual(a, b)))
+      );
+    }
     return alignedElementEvidence(left, right).every(([lhs, rhs]) =>
       mayEqual(lhs, rhs),
     );
@@ -1636,6 +1752,8 @@ function evidenceAdmitsValue(
       return evidence.alternatives.some((alternative) =>
         evidenceAdmitsValue(alternative, value),
       );
+    case "concatenation":
+      return Array.isArray(value);
     case "array":
       return (
         Array.isArray(value) &&
@@ -1877,6 +1995,7 @@ function structOperandFields(
           )
         : undefined;
     case "array":
+    case "concatenation":
     case "unusable":
       return undefined;
   }
@@ -1895,6 +2014,8 @@ type StableFamily =
 
 function stableFamily(evidence: ProducerEvidence): StableFamily {
   switch (evidence.kind) {
+    case "concatenation":
+      return "array";
     case "dynamic":
       return "dynamic";
     case "struct":
@@ -2064,6 +2185,12 @@ function judgeInterpolationEvidence(
       return reduceAlternativeJudgments(
         evidence.alternatives.map(judgeInterpolationEvidence),
       );
+    case "concatenation":
+      return reduceAlternativeJudgments(
+        arrayMemberProducers(evidence).map(
+          judgePrimitiveArrayElementInterpolation,
+        ),
+      );
     case "array":
       return reduceAlternativeJudgments(
         evidence.elements.map(judgePrimitiveArrayElementInterpolation),
@@ -2073,9 +2200,10 @@ function judgeInterpolationEvidence(
         evidence.fact.kind === "site" &&
         evidence.fact.spec.type === "array"
       ) {
-        return evidence.fact.spec.element.type === "artifact"
-          ? { kind: "incompatible" }
-          : { kind: "compatible" };
+        return judgePrimitiveArrayElementInterpolation({
+          kind: "fact",
+          fact: { kind: "site", spec: evidence.fact.spec.element },
+        });
       }
       if (evidence.fact.kind === "array") {
         return reduceAlternativeJudgments(
@@ -2140,6 +2268,7 @@ function judgeNumericEvidence(evidence: ProducerEvidence): CoherenceJudgment {
       return { kind: "unknown" };
     case "unusable":
     case "struct":
+    case "concatenation":
     case "array":
       return { kind: "incompatible" };
     case "alternatives":

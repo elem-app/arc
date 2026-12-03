@@ -68,7 +68,11 @@ import {
   type TransitionStretch,
   type Traversal,
 } from "../types/runtime.js";
-import type { ArrayElementSpec, HostModuleSpec } from "../types/spec.js";
+import type {
+  ArrayElementSpec,
+  ChannelSpec,
+  HostModuleSpec,
+} from "../types/spec.js";
 import {
   clonePayloadValue,
   cloneWithCanonicalNumbers,
@@ -962,6 +966,15 @@ export function cloneValueExpression(
       return { kind: "literal", value: expression.value };
     case "cell":
       return { kind: "cell", name: expression.name };
+    case "satisfies":
+      return {
+        kind: "satisfies",
+        receiver:
+          expression.receiver.kind === "field"
+            ? cloneFieldReference(expression.receiver)
+            : cloneFieldReceiver(expression.receiver),
+        spec: cloneWithCanonicalNumbers(expression.spec),
+      };
     case "isUnset":
       return { kind: "isUnset", cell: expression.cell };
     case "channel":
@@ -1625,7 +1638,7 @@ export function instructionBatchSignature(
   });
 }
 
-function normalizePayloadValue(value: PayloadValue): unknown {
+function normalizePayloadValue(value: PayloadValue | ChannelSpec): unknown {
   if (Array.isArray(value))
     return value.map((item) => normalizePayloadValue(item));
   if (value !== null && typeof value === "object") {
@@ -1724,6 +1737,12 @@ export function normalizeValueExpression(expression: ValueExpression): unknown {
       return { kind: "literal", value: expression.value };
     case "cell":
       return { kind: "cell", name: expression.name };
+    case "satisfies":
+      return {
+        kind: "satisfies",
+        receiver: normalizeValueExpression(expression.receiver),
+        spec: normalizePayloadValue(expression.spec),
+      };
     case "isUnset":
       return { kind: "isUnset", cell: expression.cell };
     case "channel":

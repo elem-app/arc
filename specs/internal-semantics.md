@@ -197,6 +197,7 @@ Numeric public-IR validation has these stable issue codes and messages:
 | `INVALID_DIALOG_LAST_TURNS_COUNT` | `Dialog.lastTurns count at <IR-path> must be a non-negative safe integer` |
 | `INVALID_EXPRESSION_STRATUM` | `Expression at <IR-path> is not valid in the <local\|value> expression stratum` |
 | `NON_NUMERIC_ARITHMETIC_OPERAND` | `Arithmetic operator <op> requires a numeric <left\|right\|argument> operand` |
+| `INVALID_ADDITION_OPERANDS` | `Addition requires two numbers or two arrays` |
 | `NON_NUMERIC_IS_FINITE_ARGUMENT` | `Num.isFinite requires a numeric argument` |
 
 The allowed `INVALID_NUMERIC_OBSERVE_AS` details are `expected an object`; `unsupported field <JSON-string>`; `kind must be "number" or "integer"`; `<min|max> must be a number`; `bounds must satisfy min <= max`; and `integer <min|max> must be a safe integer`. A non-finite bound instead produces `NON_FINITE_NUMBER`.
@@ -211,13 +212,15 @@ An artifact runtime value has the exact shape `{ $path: string }`, with path val
 
 All numeric values are JavaScript `number`s. Arithmetic evaluation may temporarily produce any IEEE-754 number, including `NaN`, infinities, and negative zero.
 
-Arithmetic applies `+`, `-`, `*`, `/`, `%`, and numeric unary `-` with JavaScript numeric semantics and no coercion, truncation, rational wrapper, zero-divisor special case, or immediate finite-result check. Recursive evaluation is left operand then right operand. A non-number is rejected by the settled static or dynamic arithmetic diagnostic; an unset numeric cell fails earlier with `unset-value`.
+Numeric arithmetic applies `+`, `-`, `*`, `/`, `%`, and numeric unary `-` with JavaScript numeric semantics and no coercion, truncation, rational wrapper, zero-divisor special case, or immediate finite-result check. Recursive evaluation is left operand then right operand. A non-number is rejected by the settled static or dynamic arithmetic diagnostic; an unset numeric cell fails earlier with `unset-value`.
 
 `Num.isFinite(argument)` evaluates its argument normally, requires a number, and returns `Number.isFinite(argument)`. It catches no evaluation error, performs no coercion, and creates no refinement, cached-result relation, or authorization for a later evaluation. Its completed boolean follows ordinary pin behavior.
 
+Binary `+` selects number addition or array concatenation from its operand pair. A known array operand confines a successful result to the array family even if its peer is an unresolved host call. When both operands are unresolved host calls, the parser gives the result ordinary dynamic evidence. Registration checks the operand pair and its consumer using the host return declarations. The numerical branch supplies ordinary numeric-carrier evidence. A typed array destination checks the two operands against its own array spec, recursively for chained concatenations. Value-dependent writes use the usual admission of the final flat value before mutation. Formatting uses the operand declarations and literal members for element projection. Concatenation reuses ordinary expression pins on suspension.
+
 When an arithmetic, numeric-unary, or `Num.isFinite` rule judges a producer, it derives evidence exhaustively over `ValueExpression`:
 
-- Numeric literals; numeric cells, channels, and elements; `array.length`; `span.index`; `this.enterCount`; dialog turn differences; and validated arithmetic/numeric-unary expressions are numeric.
+- Numeric literals; numeric cells, channels, and elements; `array.length`; `span.index`; `this.enterCount`; dialog turn differences; and validated numeric operations are numeric.
 - String, boolean, enum, state, and `null` literals; value templates and string scopes; whole arrays and array literals; comparisons and other boolean expressions; cursors; and node or pending states are known nonnumeric.
 - A declared `span.item` or array-element read follows its element spec.
 - A conditional judges both retained alternatives: an incompatible branch rejects, otherwise a branch without numeric proof makes this rule invocation `unknown`.

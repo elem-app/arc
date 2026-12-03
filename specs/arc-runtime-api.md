@@ -154,7 +154,8 @@ The stable causes for runtime-initiated poison are:
 | `invalid-field-read` | A field read names a field the struct does not declare. Validated documents should normally prevent this. |
 | `invalid-artifact-value` | A value used under artifact authority does not have the exact valid `{ $path: string }` shape; nested array failures include the first invalid member path. |
 | `invalid-artifact-operation` | Runtime evaluation receives an artifact in ordering, regex, or another unsupported operation. Artifact equality and inequality are supported. |
-| `non-numeric-arithmetic-operand` | A dynamically supplied arithmetic operand is not a number. The reason identifies the operator, operand position, and runtime value kind. |
+| `invalid-addition-operands` | Binary `+` received incompatible operand kinds for numeric addition or array concatenation. |
+| `non-numeric-arithmetic-operand` | An operation requiring a numeric operand received a different value. The reason identifies the operator, operand position, and runtime value kind. |
 | `non-numeric-is-finite-argument` | A dynamically supplied `Num.isFinite(...)` argument is not a number. |
 | `non-finite-number` | Authored execution tries to use `NaN` or an infinity where a finite number is required. |
 | `invalid-comparison-operands` | The operands of a comparison cannot be compared, such as an ordering between a number and a string, or an equality operand that is not a valid value. |

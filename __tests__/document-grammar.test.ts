@@ -137,6 +137,11 @@ function rejectsRawAndJson(document: Document, code?: string, path?: Path) {
 // being generated from the validator's schema tables.
 const expressions = {
   literal: bool,
+  satisfies: {
+    kind: "satisfies",
+    receiver: { kind: "cell", name: "cell" },
+    spec: { type: "number" },
+  },
   cell: { kind: "cell", name: "cell" },
   isUnset: { kind: "isUnset", cell: "cell" },
   channel: { kind: "channel", namespace: "args", key: "input" },
@@ -1534,6 +1539,34 @@ describe("Union declaration grammar", () => {
     expect(() =>
       parse('"arc"; import Union from "host:service"; function Main() {}'),
     ).toThrow(/reserved/);
+  });
+
+  it("expr.satisfies validates public receiver and spec roles and owns the registered predicate", () => {
+    const document = parse(`"arc"; function Main() {
+      let flag = Bool(); let x = Str(); x.$set("low"); flag.$set(x.satisfies(Enum(["low", "high"])));
+    }`);
+    const path = [...rootPath, "statements", 1, "value"];
+    for (const receiver of [
+      bool,
+      { kind: "span", owner: "map", key: "index" },
+      { kind: "channel", namespace: "other", key: "x" },
+    ])
+      rejectsRawAndJson(put(clone(document), [...path, "receiver"], receiver));
+    for (const spec of [
+      { type: "union", members: [] },
+      { type: "number", observeAs: { kind: "integer" } },
+      { type: "array", element: { type: "dialogCursor" } },
+    ])
+      rejectsRawAndJson(put(clone(document), [...path, "spec"], spec));
+    expect(validate(document)).toEqual([]);
+    const runtime = new Runtime().add("satisfies-ir", document).init();
+    const values = at(document, [...path, "spec", "values"]) as string[];
+    values[0] = "changed";
+    const seeded = runtime.newTraversal(toArcRef("satisfies-ir", "Main"));
+    seeded.phase = "entered";
+    expect(
+      rootTraversal(startTerminal(runtime, [seeded], EMPTY_DIALOG)).cells.flag,
+    ).toBe(true);
   });
 
   it("union.public-ir enforces the same member boundary in cells fields elements and channels", () => {

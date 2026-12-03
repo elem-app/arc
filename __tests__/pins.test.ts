@@ -1098,6 +1098,41 @@ function Open() {
 });
 
 describe("Union replay", () => {
+  it("expr.satisfies replays the original branch and reads the restored value at a fresh guard", () => {
+    const source = "satisfies-replay";
+    const document = parse(`"arc"; import V from "host:slugs"; function Main() {
+      let x = Union([Num(), Str()]); let result = Str(); let fresh = Bool();
+      if (x.satisfies(Num())) { result.$set(V.next()); }
+      fresh.$set(x.satisfies(Num())); $instruct("done");
+    }`);
+    const runtime = new Runtime().add(source, document).init();
+    const seeded = runtime.newTraversal(arc(source, "Main"));
+    seeded.phase = "entered";
+    seeded.cells.x = 7;
+    const first = startRun(runtime, [seeded], EMPTY_DIALOG);
+    const saved = JSON.parse(
+      JSON.stringify(first.traversals),
+    ) as ArcTraversalSet;
+    saved[0]!.cells.x = "7";
+    const rebuilt = new Runtime().add(source, document).init();
+    const pending = startRun(rebuilt, saved, EMPTY_DIALOG);
+    expect(pending.hostCalls[0]?.id).toBe(first.hostCalls[0]!.id);
+    const result = progressBrief(rebuilt, pending, {
+      move: "proceed",
+      hostCalls: {
+        [first.hostCalls[0]!.id]: {
+          status: "resolved",
+          value: "numeric branch",
+        },
+      },
+    });
+    expect(rootTraversal(result).cells).toMatchObject({
+      x: "7",
+      result: "numeric branch",
+      fresh: false,
+    });
+  });
+
   it("union.pins rederives field and element precedence from replayed values after live cells change", () => {
     for (const [index, [expression, hostValue]] of (
       [

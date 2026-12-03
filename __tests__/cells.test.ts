@@ -2958,6 +2958,20 @@ function Main() {
       ).toThrow(/INVALID_TEMPLATE_INTERPOLATION/);
     });
 
+    it("rejects a declared struct array producer in a value template", () => {
+      expect(() =>
+        parse(`
+"arc";
+function Main() {
+  let rows = Array(Struct({ a: Num() }));
+  let text = Str();
+  rows.$set([{ a: 1 }]);
+  text.$set(\`rows-\${rows}\`);
+}
+`),
+      ).toThrow(/INVALID_TEMPLATE_INTERPOLATION/);
+    });
+
     it("reports invalid-template-interpolation for unset semantic-text interpolation", () => {
       const document = parse(`
 "arc";

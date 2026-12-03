@@ -23,6 +23,30 @@ import {
 } from "./helpers.js";
 
 describe("Arc entry and terminal action output", () => {
+  it("expr.satisfies reads typed argument and return channels as values", () => {
+    const doc =
+      parse(`"arc"; function Main(args = { x: Union([Str(), Num()]) }, returns = { y: Num() }) {
+      let before = Bool(); let after = Bool(); let input = Bool();
+      input.$set(args.x.satisfies(Num()));
+      this.effects = () => {
+        before.$set(returns.y.satisfies(Num())); returns.y.$set(7); after.$set(returns.y.satisfies(Num()));
+      };
+    }`);
+    const runtime = new Runtime().add("satisfies-channels", doc).init();
+    for (const x of [9, "9"]) {
+      const brief = actionTerminal(
+        runtime.enterArc(arc("satisfies-channels", "Main"), EMPTY_DIALOG, {
+          args: { x },
+        }),
+      );
+      expect(rootTraversal(brief).cells).toMatchObject({
+        before: false,
+        after: true,
+        input: typeof x === "number",
+      });
+    }
+  });
+
   it("union.persistence owns declaration order and validates root arguments restored cells and channels", () => {
     const document =
       parse(`"arc"; function Main(args = { hour: Union([Num(), Enum(["none"])]) }) {

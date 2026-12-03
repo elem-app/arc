@@ -218,19 +218,20 @@ const structFieldName = predicate(
   (v) => typeof v === "string" && isStructFieldName(v),
   "invalid Struct field name",
 );
+const fieldReceiverRules = {
+  ...slotReferenceRules,
+  arrayElementRead: (element, elementPath, elementIssues) =>
+    expressionRules.arrayElementRead(element, elementPath, elementIssues),
+  span: record<IR.SpanItemReference>({
+    kind: oneOf("span"),
+    owner: oneOf("map"),
+    key: oneOf("item"),
+  }),
+} satisfies Record<IR.FieldReceiver["kind"], Rule>;
 const fieldReference: Rule = (value, path, issues) =>
   record<IR.FieldReference>({
     kind: oneOf("field"),
-    receiver: variants("kind", {
-      ...slotReferenceRules,
-      arrayElementRead: (element, elementPath, elementIssues) =>
-        expressionRules.arrayElementRead(element, elementPath, elementIssues),
-      span: record<IR.SpanItemReference>({
-        kind: oneOf("span"),
-        owner: oneOf("map"),
-        key: oneOf("item"),
-      }),
-    } satisfies Record<IR.FieldReceiver["kind"], Rule>),
+    receiver: variants("kind", fieldReceiverRules),
     path: array(structFieldName, 1),
   })(value, path, issues);
 const arrayReference = variants("kind", {
@@ -284,6 +285,14 @@ const hostChild = lazy(() => hostArgument);
 const expressionRules = {
   literal: expr<"literal">({ kind: oneOf("literal"), value: primitive }),
   cell: expr<"cell">({ kind: oneOf("cell"), name }),
+  satisfies: expr<"satisfies">({
+    kind: oneOf("satisfies"),
+    receiver: variants("kind", {
+      ...fieldReceiverRules,
+      field: fieldReference,
+    }),
+    spec: spec("channel"),
+  }),
   isUnset: expr<"isUnset">({ kind: oneOf("isUnset"), cell: name }),
   channel: expr<"channel">({
     kind: oneOf("channel"),
@@ -468,6 +477,7 @@ const expressionRules = {
 const localKinds = {
   literal: true,
   cell: true,
+  satisfies: true,
   isUnset: true,
   channel: true,
   channelIsUnset: true,
