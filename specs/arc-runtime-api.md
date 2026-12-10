@@ -51,7 +51,7 @@ const runtime = new Runtime({ hostModules });
 
 `HostModuleSpec` is normalized data. Host developers may construct it with [`hmd.define()`](../docs/host-module-declarations.md) from the `arc/host-utils` entry point. The runtime validates and privately clones the registry at construction. Omitting `hostModules` means an empty registry.
 
-Documents may be added in any Arc import order while collecting. Execution APIs require successful initialization; successful initialization seals the runtime against further additions.
+Documents may be added in any Arc import order while collecting. Execution APIs and `nodeForRef()` require successful initialization; successful initialization seals the runtime against further additions.
 
 Expected document and registry incoherence is reported through `RuntimeRegistrationError`. The error's `operation` is `"add"` or `"init"`, and its `issues` contains every independently discoverable structured registration issue from that call. Its message includes every issue code and message for ordinary logging; callers that present or classify failures should consume `issues` rather than parse the message. Caller misuse and impossible internal invariants remain ordinary immediate errors.
 
@@ -61,13 +61,13 @@ Expected document and registry incoherence is reported through `RuntimeRegistrat
 
 `add()` is atomic. A failed call, including a duplicate source or Arc ref, collects nothing. A document that fails grammar or semantic validation is not checked against host modules, so fixing it may reveal further issues.
 
-**`init()`** — resolve and validate the complete prospective registry. Initialization resolves every import and imported node-entry endpoint, then walks imported bindings with the caller's lexical cells, current node signature, and enclosing `$map` receiver/result element specs. Args bindings are checked provider-to-receiver; returns bindings are checked declared-return-to-local-receiver. It collects unresolved imports and every independently checkable undeclared, unresolved, or incompatible binding. A binding dependent on an unresolved import is skipped rather than reported as a cascade. Issues are returned in canonical source/position/binding order, independent of document-add order, and one `RuntimeRegistrationError` reports the complete result.
+**`init()`** — resolve imports, bind references, and validate imported node-entry bindings across the complete prospective registry. It reports all independently checkable issues in canonical source/position/binding order through one `RuntimeRegistrationError`, without cascading errors from unresolved imports.
 
 Initialization commits atomically. A failed `init()` leaves the runtime collecting and retryable, so the caller may add a missing document and call `init()` again. A successful call commits the resolved registry, enables execution, and rejects later `add()` calls. Calling `init()` again on an initialized runtime returns that runtime unchanged.
 
 **`has(arc)`** — check whether an arc is registered.
 
-**`nodeForRef(ref)`** — return a detached copy of the resolved node, or `undefined` if the reference cannot be resolved.
+**`nodeForRef(ref)`** — return a detached copy of the resolved node, or `undefined` if the reference cannot be resolved. Calling before `init()` succeeds throws.
 
 **`newTraversalSet()`** — create an empty traversal set for a fresh trigger or action session.
 

@@ -150,10 +150,25 @@ function Main() {}
   });
 
   it("keeps collection retryable after a missing import", () => {
-    const runtime = new Runtime().add("caller-arc", caller());
+    const runtime = new Runtime().add(
+      "caller-arc",
+      parse(`"arc";
+      import { Op } from "op-arc";
+      function Main() {
+        this.guidance = \`\${Op.ref}\`;
+        if (Op.state != State.COVERED) $enter(newcopy(Op));
+      }`),
+    );
     expect(() => runtime.init()).toThrow(/UNRESOLVED_IMPORT/);
+    expect(() => runtime.nodeForRef(toArcRef("caller-arc", "Main"))).toThrow(
+      /Runtime.init/,
+    );
     expect(() => runtime.add("op-arc", op())).not.toThrow();
     expect(() => runtime.init()).not.toThrow();
+    expect(
+      runtime.nodeForRef(toNodeRef("caller-arc", ["Main", "Op#body/0c/0"]))
+        ?.identifier,
+    ).toBe("Op");
   });
 
   it("proto.registration isolates inspected children and copy targets across runtimes", () => {
@@ -162,8 +177,7 @@ function Main() {}
     const root = toNodeRef("caller", ["Main"]);
     const child = toNodeRef("caller", ["Main", "Child"]);
     const first = new Runtime().add("caller", caller);
-    first.nodeForRef(root)!.children.length = 0;
-    expect(first.nodeForRef(child)?.identifier).toBe("Child");
+    expect(() => first.nodeForRef(root)).toThrow(/Runtime.init/);
     const register = (runtime: Runtime, description: string) =>
       runtime
         .add(
@@ -175,17 +189,18 @@ function Main() {}
         .init();
     const second = register(new Runtime().add("caller", caller), "second");
     register(first, "first");
-    for (const alias of caller.roots[0]!.newcopyAliases) {
-      const ref = toNodeRef("caller", ["Main", alias.identifier]);
-      expect(first.nodeForRef(ref)?.identifier).toBe(alias.target);
+    first.nodeForRef(root)!.children.length = 0;
+    expect(first.nodeForRef(child)?.identifier).toBe("Child");
+    for (const [index, identifier] of ["Child", "Imported"].entries()) {
+      const ref = toNodeRef("caller", ["Main", `${identifier}#body/${index}`]);
+      expect(first.nodeForRef(ref)?.identifier).toBe(identifier);
       first.nodeForRef(ref)!.identifier = "changed";
-      expect(first.nodeForRef(ref)?.identifier).toBe(alias.target);
-      if (alias.imported) {
+      expect(first.nodeForRef(ref)?.identifier).toBe(identifier);
+      if (identifier === "Imported") {
         expect(first.nodeForRef(ref)?.description).toBe("first");
         expect(second.nodeForRef(ref)?.description).toBe("second");
       }
     }
-    expect(caller.roots[0]!.newcopyAliases).toHaveLength(2);
     expect(
       first.nodeForRef(toNodeRef("caller", ["Main", "Missing"])),
     ).toBeUndefined();
@@ -197,7 +212,9 @@ function Main() {}
 import { Missing } from "missing-arc";
 import { Op } from "op-arc";
 function Main() {
+  this.guidance = \`\${Missing.ref}\`;
   let input = Str();
+  if (Missing.state == State.COVERED) $enter(newcopy(Missing));
   $enter(Missing, { args: { value: input } });
   $enter(Op, { args: { value: input, extra: input } });
 }

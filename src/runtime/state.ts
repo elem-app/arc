@@ -93,6 +93,7 @@ import {
   dropPinTape,
   type PinScope,
 } from "./pins.js";
+import type { ReferenceBindings } from "./reference-bindings.js";
 import {
   arcToNodeRef,
   findTraversalInSet,
@@ -119,7 +120,7 @@ export type RegistryEntry = {
 /**
  * The resolved destination of an `$enter(...)` / `$enterLoop(...)`. An `owned`
  * target is a node in the caller's own document; a `referenced` target is the
- * root of an imported arc; an `anonymous-copy` target is a blank copy keyed to
+ * root of a same-document or imported arc; an `anonymous-copy` target is a blank copy keyed to
  * the enter statement.
  */
 export type ResolvedEnterTarget =
@@ -128,6 +129,7 @@ export type ResolvedEnterTarget =
   | { kind: "anonymous-copy"; ref: NodeRef; node: Node };
 
 export type Accumulator = {
+  referenceBindings: ReferenceBindings;
   entries: ReadonlyMap<ArcRef, RegistryEntry>;
   entry: RegistryEntry;
   traversal: Traversal;
@@ -236,6 +238,7 @@ export type ActionBriefSnapshot = Omit<ActionBrief, "traversals">;
 export type TriggerBriefSnapshot = Omit<TriggerBrief, "deps" | "traversals">;
 
 export type ActionBriefState = {
+  referenceBindings: ReferenceBindings;
   entries: ReadonlyMap<ArcRef, RegistryEntry>;
   entry: RegistryEntry;
   traversals: ArcTraversalSet;
@@ -259,8 +262,9 @@ export type TriggerCandidateState = {
 };
 
 export type TriggerBriefState = {
+  referenceBindings: ReferenceBindings;
   entries: ReadonlyMap<ArcRef, RegistryEntry>;
-  entryByArc: ReadonlyMap<ArcRef, RegistryEntry>;
+  triggerEntries: ReadonlyMap<ArcRef, RegistryEntry>;
   traversals: ArcTraversalSet;
   dialog: Dialog;
   priorReport: TriggerReport;
@@ -270,6 +274,7 @@ export type TriggerBriefState = {
 
 export function createAccumulator(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
+  referenceBindings: ReferenceBindings,
   entry: RegistryEntry,
   traversal: Traversal,
   traversals: ArcTraversalSet,
@@ -280,6 +285,7 @@ export function createAccumulator(
   return {
     entries,
     entry,
+    referenceBindings,
     traversal,
     traversals,
     dialog,
@@ -1020,8 +1026,9 @@ export function cloneValueExpression(
       return { kind: expression.kind };
     case "pendingState":
       return { kind: "pendingState" };
+    case "arcRef":
     case "nodeState":
-      return { kind: "nodeState", identifier: expression.identifier };
+      return { kind: expression.kind, identifier: expression.identifier };
     case "arrayElementRead":
       return cloneArrayElementRead(expression);
     case "arrayLength":
@@ -1784,6 +1791,8 @@ export function normalizeValueExpression(expression: ValueExpression): unknown {
       return { kind: expression.kind };
     case "pendingState":
       return { kind: "pendingState" };
+    case "arcRef":
+      return { kind: "arcRef", identifier: expression.identifier };
     case "nodeState":
       return { kind: "nodeState", node: expression.identifier };
     case "arrayElementRead":

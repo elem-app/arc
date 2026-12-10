@@ -67,19 +67,18 @@ export function parseTarget(
 /**
  * Whether a bare identifier resolves to the enclosing node. A self-reference
  * climbs to the lexical parent, where the node appears as a child, so a bare
- * name equal to the node's own name resolves to self unless a local child or
- * import shadows it.
+ * name equal to the node's own name resolves to self unless a local child
+ * declaration shadows it.
  */
 function resolvesToEnclosing(
   identifier: string,
   context: TargetParseContext,
 ): boolean {
-  const { enclosing, availableImports } = context;
+  const { enclosing } = context;
   return (
     enclosing !== undefined &&
     identifier === enclosing.identifier &&
-    !enclosing.childNames.has(identifier) &&
-    !availableImports.has(identifier)
+    !enclosing.childNames.has(identifier)
   );
 }
 
@@ -93,7 +92,7 @@ function parseBareTarget(
     // A node cannot enter itself in any form, so forbid self-entry uniformly
     // for root and non-root. `escaped(Self)` is legal but can never
     // match (nothing self-enters), so accept it and let it be false at runtime
-    // even at a root arc, whose own name is otherwise not a reference name.
+    // including the enclosing root.
     if (mode !== "deflectionEscaped") {
       throw new Error(
         `${targetLabel(mode)} cannot re-enter the enclosing node ${identifier}`,

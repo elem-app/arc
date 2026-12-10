@@ -975,9 +975,11 @@ Structural composition uses two mechanisms, distinguished by ownership and scope
 
 **Child nodes** are function declarations nested inside a parent. They are owned by the parent — their traversal state is stored inline under it. Children can read outer cells through lexical scoping.
 
-**Imported arcs** are roots from other arc documents imported at the top level. They have their own traversal lifecycle, managed directly by the runtime. Their scope is fully isolated — own cells, effects, and action graph.
+**Arc roots** have independent traversal lifecycles and isolated cells, effects, and action graphs. A root can reference another root in its document directly or a root in another document through a named import.
 
-Execution composition uses `$enter(ReferenceName)` for both forms:
+Reference names resolve to the nearest visible nested declaration, then a root in the declaring document, then a visible import. This rule applies to `.state`, `.ref`, `$enter`, `$enterLoop`, and `this.deflection.escaped`. All document roots are visible regardless of declaration order; their cells remain private to their own lexical descendants.
+
+Execution composition uses `$enter(ReferenceName)` for children and roots:
 
 ```js
 "arc";
@@ -998,7 +1000,7 @@ function CookingTogether() {
 }
 ```
 
-`ReferenceName.state` works the same for both — it reports the node's outcome (`COVERED`, `DEFLECTED`, `SKIPPED`, `INTERRUPTED`).
+`ReferenceName.state` reports the selected traversal's outcome (`COVERED`, `DEFLECTED`, `SKIPPED`, `INTERRUPTED`), or unset before it has an outcome.
 
 Import resolution is two-stage:
 
@@ -1006,6 +1008,20 @@ Import resolution is two-stage:
 2. Resolve the root inside that document by structural identifier.
 
 The local import binding is only a lexical name inside the importing document.
+
+### Arc references
+
+`Root.ref` reads an Arc root's canonical reference as an ordinary string. The receiver may be any root declared in the current document or a visible named import, including an alias. Nested nodes cannot be `.ref` receivers. Struct fields named `ref` retain ordinary field access.
+
+```javascript
+import { Research as FindEvidence } from "research";
+function Main() {
+  let target = Str();
+  target.$set(FindEvidence.ref);
+}
+```
+
+In this example, `FindEvidence.ref` evaluates to `"arc:research:Research"`. Registration supplies source identity; an alias does not change it.
 
 ### Targets
 
@@ -1019,7 +1035,7 @@ A node may not enter itself in any form: `$enter(...)` and `$enterLoop(...)` are
 
 `newcopy(ReferenceName)` requests a blank anonymous copy of that node or arc for the current call. The copy starts with fresh cells, action progress, and owned child traversals. This applies recursively to nested child nodes: an ordinary `$enter(Child)` inside the copy enters that copy's own fresh child.
 
-Fresh state follows lexical ownership. An ordinary entry of a node outside the copied subtree, or of an imported arc referenced from within it, uses that target's canonical traversal.
+Fresh state follows lexical ownership. References inside a copy retain their declaring scope, including indirect imports and same-document roots. A nested child selects the occurrence under its nearest executing lexical owner. Root references select their canonical Arc traversal. Inside an anonymous copy of `Parent`, `Child.state` therefore reads that copy's ordinary child, while `Parent.state` reads the named canonical Parent.
 
 Anonymous copies are non-addressable:
 

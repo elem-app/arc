@@ -69,16 +69,19 @@ import {
   validateTriggerReport,
   type BuiltActionOutput,
 } from "./briefs.js";
-import {
-  resolveImportRefs,
-  validateImportedChannelBindings,
-} from "./channel-registration.js";
 import { assertAssignableChannelValue } from "./channel-values.js";
 import { cloneHostModuleRegistry } from "./host-modules.js";
+import { initializeRegistry } from "./initialization.js";
 import {
   canonicalizeNegativeZeroInPlace,
   clonePreservingNumbers,
 } from "./payload.js";
+import {
+  boundReadSetReference,
+  boundReference,
+  declarationReadSet,
+  type ReferenceBindings,
+} from "./reference-bindings.js";
 import {
   arcToNodeRef,
   cacheInitializedNodes,
@@ -86,8 +89,7 @@ import {
   getEntryForRef,
   getNodeForRef,
   lexicalParentRef,
-  resolveLexicalRef,
-  toAnonymousCopyRef,
+  resolveOccurrenceRef,
   traversalToNodeRef,
 } from "./refs.js";
 import { admitHostCallResults } from "./report-validation.js";
@@ -189,6 +191,8 @@ export class Runtime {
   readonly #entries = new Map<ArcRef, RegistryEntry>();
   readonly #actionBriefState = new WeakMap<ActionBrief, ActionBriefState>();
   readonly #triggerBriefState = new WeakMap<TriggerBrief, TriggerBriefState>();
+  /** Registry-wide derived bindings, installed only by successful initialization. */
+  #referenceBindings!: ReferenceBindings;
   #initialized = false;
 
   constructor(options: RuntimeOptions = {}) {
@@ -264,17 +268,15 @@ export class Runtime {
   /** Resolves and validates the complete collected registry atomically. */
   init(): this {
     if (this.#initialized) return this;
-    const resolution = resolveImportRefs(this.#entries);
-    const issues = [
-      ...resolution.issues,
-      ...validateImportedChannelBindings(resolution.entries),
-    ].sort(compareRegistryIssues);
+    const initialization = initializeRegistry(this.#entries);
+    const issues = initialization.issues.sort(compareRegistryIssues);
     if (issues.length > 0) {
       throw new RuntimeRegistrationError("init", issues);
     }
 
+    this.#referenceBindings = initialization.referenceBindings;
     this.#entries.clear();
-    for (const [arc, entry] of resolution.entries) {
+    for (const [arc, entry] of initialization.entries) {
       this.#entries.set(arc, entry);
     }
     cacheInitializedNodes(this.#entries);
@@ -286,9 +288,13 @@ export class Runtime {
     return this.#entries.has(arc);
   }
 
+  /** After initialization, inspect a detached definition at a root, child, or copy address. */
   nodeForRef(ref: ArcRef | NodeRef): Node | undefined {
+    this.#assertInitialized();
     const entry = getEntryForRef(this.#entries, ref);
-    const node = entry && getNodeForRef(this.#entries, entry, ref);
+    const node =
+      entry &&
+      getNodeForRef(this.#entries, entry, ref, this.#referenceBindings);
     return node && cloneWithCanonicalNumbers(node);
   }
 
@@ -308,13 +314,23 @@ export class Runtime {
     opts: { arcRefs?: readonly ArcRef[] } = {},
   ): TriggerBrief {
     this.#assertInitialized();
-    assertPersistedTraversalValues(this.#entries, traversals);
-    const entryByArc = this.#triggerEntries(opts.arcRefs);
+    assertPersistedTraversalValues(
+      this.#entries,
+      traversals,
+      this.#referenceBindings,
+    );
+    const triggerEntries = this.#triggerEntries(opts.arcRefs);
     // No prior candidate state: every arc starts a fresh trigger consultation.
     return this.#storeTriggerBrief(
-      buildTriggerBrief(this.#entries, entryByArc, traversals, dialog),
+      buildTriggerBrief(
+        this.#entries,
+        this.#referenceBindings,
+        triggerEntries,
+        traversals,
+        dialog,
+      ),
       dialog,
-      entryByArc,
+      triggerEntries,
     );
   }
 
@@ -338,7 +354,7 @@ export class Runtime {
           state.candidates,
         ),
         dialog,
-        state.entryByArc,
+        state.triggerEntries,
       );
     }
     const typed = admitHostCallResults(
@@ -353,7 +369,8 @@ export class Runtime {
     return this.#storeTriggerBrief(
       buildTriggerBrief(
         state.entries,
-        state.entryByArc,
+        state.referenceBindings,
+        state.triggerEntries,
         state.traversals,
         dialog,
         validation.accepted,
@@ -362,7 +379,7 @@ export class Runtime {
         validation.issues,
       ),
       dialog,
-      state.entryByArc,
+      state.triggerEntries,
     );
   }
 
@@ -371,7 +388,11 @@ export class Runtime {
     dialog: Dialog,
   ): ActionBrief | TerminalBrief {
     this.#assertInitialized();
-    assertPersistedTraversalValues(this.#entries, traversals);
+    assertPersistedTraversalValues(
+      this.#entries,
+      traversals,
+      this.#referenceBindings,
+    );
     traversals = cloneTraversalSet(traversals);
     const rootTraversal = selectActionRootTraversal(traversals);
     if (rootTraversal.state === "interrupted") rootTraversal.state = undefined;
@@ -384,13 +405,20 @@ export class Runtime {
     try {
       return this.#storeActionBrief(
         entry,
-        buildActionBrief(this.#entries, entry, traversals, dialog),
+        buildActionBrief(
+          this.#entries,
+          this.#referenceBindings,
+          entry,
+          traversals,
+          dialog,
+        ),
       );
     } catch (error) {
       return this.#storeActionBrief(
         entry,
         buildPoisonedActionBrief(
           this.#entries,
+          this.#referenceBindings,
           entry,
           traversals,
           dialog,
@@ -444,6 +472,7 @@ export class Runtime {
         state.entry,
         buildActionBrief(
           state.entries,
+          state.referenceBindings,
           state.entry,
           state.traversals,
           dialog,
@@ -465,6 +494,7 @@ export class Runtime {
         state.entry,
         buildActionBrief(
           state.entries,
+          state.referenceBindings,
           state.entry,
           state.traversals,
           dialog,
@@ -479,6 +509,7 @@ export class Runtime {
         state.entry,
         buildPoisonedActionBrief(
           state.entries,
+          state.referenceBindings,
           state.entry,
           state.traversals,
           dialog,
@@ -503,6 +534,7 @@ export class Runtime {
           state.entry,
           buildActionBrief(
             state.entries,
+            state.referenceBindings,
             state.entry,
             working,
             dialog,
@@ -514,6 +546,7 @@ export class Runtime {
           state.entry,
           buildPoisonedActionBrief(
             state.entries,
+            state.referenceBindings,
             state.entry,
             state.traversals,
             dialog,
@@ -532,6 +565,7 @@ export class Runtime {
           state.entry,
           buildActionBrief(
             state.entries,
+            state.referenceBindings,
             state.entry,
             rollback,
             dialog,
@@ -545,6 +579,7 @@ export class Runtime {
         state.entry,
         buildActionBrief(
           state.entries,
+          state.referenceBindings,
           state.entry,
           applied.traversals,
           dialog,
@@ -556,6 +591,7 @@ export class Runtime {
         state.entry,
         buildPoisonedActionBrief(
           state.entries,
+          state.referenceBindings,
           state.entry,
           rollback,
           dialog,
@@ -587,11 +623,12 @@ export class Runtime {
       snapshot: TriggerBriefState["snapshot"];
     },
     dialog: Dialog,
-    entryByArc: ReadonlyMap<ArcRef, RegistryEntry>,
+    triggerEntries: ReadonlyMap<ArcRef, RegistryEntry>,
   ): TriggerBrief {
     this.#triggerBriefState.set(built.brief, {
       entries: new Map(this.#entries),
-      entryByArc: new Map(entryByArc),
+      referenceBindings: this.#referenceBindings,
+      triggerEntries: new Map(triggerEntries),
       traversals: built.traversals,
       dialog,
       priorReport: built.priorReport,
@@ -619,6 +656,7 @@ export class Runtime {
     if ("snapshot" in built) {
       this.#actionBriefState.set(built.brief, {
         entries: new Map(this.#entries),
+        referenceBindings: this.#referenceBindings,
         entry,
         traversals: built.traversals,
         snapshot: built.snapshot,
@@ -638,10 +676,12 @@ export class Runtime {
 function assertPersistedTraversalValues(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversals: ArcTraversalSet,
+  referenceBindings: ReferenceBindings,
 ): void {
   const visit = (traversal: Traversal): void => {
     const entry = getEntryForRef(entries, traversal.ref);
-    const node = entry && getNodeForRef(entries, entry, traversal.ref);
+    const node =
+      entry && getNodeForRef(entries, entry, traversal.ref, referenceBindings);
     if (!entry || !node) {
       throw new Error(
         `Persisted traversal has no registered node: ${formatRef(traversal.ref)}`,
@@ -701,7 +741,7 @@ function assertPersistedTraversalValues(
       );
     }
 
-    assertPersistedFrameValues(entries, traversal, node, entry);
+    assertPersistedFrameValues(entries, traversal, node, referenceBindings);
 
     traversal.ownedChildren.forEach(visit);
     traversal.ephemeralChildren.forEach(visit);
@@ -715,18 +755,25 @@ function assertPersistedFrameValues(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversal: Traversal,
   node: Node,
-  entry: RegistryEntry,
+  referenceBindings: ReferenceBindings,
 ): void {
   for (const [id, state] of Object.entries(traversal.frame.actionStates)) {
     if (!state) continue;
-    assertPersistedActionState(entries, traversal, node, id, state);
+    assertPersistedActionState(
+      entries,
+      traversal,
+      node,
+      id,
+      state,
+      referenceBindings,
+    );
     if ("preSnapshot" in state && state.preSnapshot) {
       assertPersistedSnapshot(
         entries,
         traversal,
         node,
-        entry,
         state.preSnapshot,
+        referenceBindings,
       );
     }
   }
@@ -740,8 +787,8 @@ function assertPersistedFrameValues(
           entries,
           traversal,
           node,
-          entry,
           state.preSnapshot,
+          referenceBindings,
         );
       }
     }
@@ -763,6 +810,7 @@ function assertPersistedActionState(
   node: Node,
   id: string,
   state: ActionState,
+  referenceBindings: ReferenceBindings,
 ): void {
   const action = findStatefulAction(node.statements, id as ElementId);
 
@@ -788,7 +836,14 @@ function assertPersistedActionState(
         `$map state ${JSON.stringify(id)} has no action`,
       );
     }
-    assertPersistedMapState(entries, traversal, node, action, state.map);
+    assertPersistedMapState(
+      entries,
+      traversal,
+      node,
+      action,
+      state.map,
+      referenceBindings,
+    );
   }
 
   if (
@@ -800,17 +855,7 @@ function assertPersistedActionState(
         `${state.kind} state ${JSON.stringify(id)} has no matching action`,
       );
     }
-    const target = resolvePersistedEnterTargetNode(
-      entries,
-      traversal,
-      node,
-      action,
-    );
-    if (!target) {
-      throw invalidPersistedState(
-        `${state.kind} state ${JSON.stringify(id)} has no registered target`,
-      );
-    }
+    const target = boundReference(referenceBindings, action.target).node;
     for (const [key, value] of Object.entries(state.stagedReturns)) {
       const spec = getChannelSpec(target.signature, "returns", key);
       if (!spec) {
@@ -945,6 +990,7 @@ function assertPersistedMapState(
   node: Node,
   action: MapAction,
   map: NonNullable<Extract<ActionState, { kind: "map" }>["map"]>,
+  referenceBindings: ReferenceBindings,
 ): void {
   if (
     map.results !==
@@ -959,7 +1005,8 @@ function assertPersistedMapState(
     resolveReferenceSpec(reference, {
       cells: [],
       signature: node.signature,
-      resolveCell: (name) => findLexicalCellSpec(entries, traversal, name),
+      resolveCell: (name) =>
+        findLexicalCellSpec(entries, traversal, name, referenceBindings),
     });
   const receiver = lexical(action.receiver);
   if (!receiver || receiver.type !== "array") {
@@ -1031,10 +1078,15 @@ function assertPersistedSnapshot(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversal: Traversal,
   node: Node,
-  entry: RegistryEntry,
   snapshot: StateSnapshot,
+  referenceBindings: ReferenceBindings,
 ): void {
-  const plan = entry.rewalkPlan?.bySeg.get(node)?.get(snapshot.capturingSeg);
+  const plan = declarationReadSet(
+    entries,
+    referenceBindings,
+    node,
+    snapshot.capturingSeg,
+  );
   if (!plan) {
     throw invalidPersistedState("pre-snapshot has no registered rewalk plan");
   }
@@ -1047,7 +1099,12 @@ function assertPersistedSnapshot(
       );
     }
     if (value === undefined) continue;
-    const spec = findLexicalCellSpec(entries, traversal, name);
+    const spec = findLexicalCellSpec(
+      entries,
+      traversal,
+      name,
+      referenceBindings,
+    );
     if (!spec) {
       throw invalidPersistedState(
         `pre-snapshot cell ${JSON.stringify(name)} has no registered authority`,
@@ -1082,9 +1139,8 @@ function assertPersistedSnapshot(
   const expectedNodeRefs = expectedSnapshotNodeRefs(
     entries,
     traversal,
-    node,
-    entry,
     plan,
+    referenceBindings,
   );
   for (const [ref, state] of Object.entries(snapshot.nodeStates)) {
     if (!expectedNodeRefs.has(ref as NodeRef)) {
@@ -1125,19 +1181,17 @@ function assertPersistedSnapshot(
 function expectedSnapshotNodeRefs(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversal: Traversal,
-  node: Node,
-  entry: RegistryEntry,
   plan: NodeReadSet,
+  referenceBindings: ReferenceBindings,
 ): Set<NodeRef> {
   const refs = new Set<NodeRef>();
   const ownerRef = traversalToNodeRef(traversal);
   for (const identifier of plan.nodeIdentifiers) {
-    const resolved = resolveLexicalRef(
-      entries,
-      entry,
+    const resolved = resolveOccurrenceRef(
+      boundReadSetReference(referenceBindings, plan, identifier),
       ownerRef,
-      node,
-      identifier,
+      entries,
+      referenceBindings,
     );
     if (resolved)
       refs.add(isArcRef(resolved) ? arcToNodeRef(resolved) : resolved);
@@ -1149,41 +1203,17 @@ function findLexicalCellSpec(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversal: Traversal,
   name: string,
+  referenceBindings: ReferenceBindings,
 ): Cell | undefined {
   let ref: NodeRef | undefined = traversalToNodeRef(traversal);
   while (ref) {
     const entry = getEntryForRef(entries, ref);
-    const node = entry && getNodeForRef(entries, entry, ref);
+    const node = entry && getNodeForRef(entries, entry, ref, referenceBindings);
     const cell = node?.cells.find((candidate) => candidate.name === name);
     if (cell) return cell;
     ref = lexicalParentRef(ref);
   }
   return undefined;
-}
-
-function resolvePersistedEnterTargetNode(
-  entries: ReadonlyMap<ArcRef, RegistryEntry>,
-  traversal: Traversal,
-  node: Node,
-  action: Extract<ActionStatement, { kind: "enter-node" | "enter-loop" }>,
-): Node | undefined {
-  const ownerEntry = getEntryForRef(entries, traversal.ref);
-  if (!ownerEntry) return undefined;
-  const ownerRef = traversalToNodeRef(traversal);
-  const ref =
-    action.target.mode === "newcopy"
-      ? toAnonymousCopyRef(traversal, action.target.identifier, action.id)
-      : resolveLexicalRef(
-          entries,
-          ownerEntry,
-          ownerRef,
-          node,
-          action.target.identifier,
-          action.target.imported,
-        );
-  if (!ref) return undefined;
-  const targetEntry = getEntryForRef(entries, ref);
-  return targetEntry && getNodeForRef(entries, targetEntry, ref);
 }
 
 function findStatefulAction(

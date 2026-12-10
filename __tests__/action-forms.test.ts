@@ -11,6 +11,7 @@ import { hmd } from "../src/host-utils/index.js";
 import { parse } from "../src/parser/index.js";
 import { applySet, applyUnset } from "../src/runtime/evaluate.js";
 import { createArtifactValue } from "../src/runtime/index.js";
+import { initializeRegistry } from "../src/runtime/initialization.js";
 import { beginPinForElement } from "../src/runtime/pins.js";
 import { captureSnapshot } from "../src/runtime/rewalk.js";
 import {
@@ -216,6 +217,7 @@ function Main() {
       const traversal = createEmptyArcTraversal(ref, root);
       const accum = createAccumulator(
         new Map([[ref, entry]]),
+        initializeRegistry(new Map([[ref, entry]])).referenceBindings,
         entry,
         traversal,
         [traversal],
@@ -2776,6 +2778,7 @@ it("distinguishes declared unset channels from unresolved keys in a write-diff s
   const traversal = createEmptyArcTraversal(ref, root);
   const accum = createAccumulator(
     new Map([[ref, entry]]),
+    initializeRegistry(new Map([[ref, entry]])).referenceBindings,
     entry,
     traversal,
     [traversal],
@@ -2794,7 +2797,6 @@ it("distinguishes declared unset channels from unresolved keys in a write-diff s
     },
     nodeSegKey("body"),
     traversal,
-    root,
     accum,
   );
   expect(snapshot.channels).toStrictEqual({ "args.known": undefined });
@@ -2822,6 +2824,7 @@ it("cell.cursor rejects a non-cursor at the runtime cell-write boundary", () => 
   traversal.cells.previous = "wrong";
   const accum = createAccumulator(
     new Map([[ref, entry]]),
+    initializeRegistry(new Map([[ref, entry]])).referenceBindings,
     entry,
     traversal,
     [traversal],

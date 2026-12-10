@@ -26,6 +26,7 @@ import {
   runTrigger,
 } from "./execute.js";
 import { clonePinTape } from "./pins.js";
+import type { ReferenceBindings } from "./reference-bindings.js";
 import {
   arcToNodeRef,
   formatRef,
@@ -310,7 +311,8 @@ function cloneCandidateStates(
 
 export function buildTriggerBrief(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
-  entryByArc: ReadonlyMap<ArcRef, RegistryEntry>,
+  referenceBindings: ReferenceBindings,
+  triggerEntries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversals: ArcTraversalSet,
   dialog: Dialog,
   report: TriggerReport = {},
@@ -344,7 +346,7 @@ export function buildTriggerBrief(
   >();
   const issues: RuntimeIssue[] = [...leadingIssues];
 
-  for (const [arcKey, entry] of entryByArc) {
+  for (const [arcKey, entry] of triggerEntries) {
     const existing = traversalByArc.get(arcKey);
     if (existing?.phase === "poisoned") {
       continue;
@@ -372,6 +374,7 @@ export function buildTriggerBrief(
     const before = JSON.stringify(base);
     const accum = createAccumulator(
       entries,
+      referenceBindings,
       entry,
       base,
       [base],
@@ -517,6 +520,7 @@ function allowedMovesForActionBrief(
 
 export function buildActionBrief(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
+  referenceBindings: ReferenceBindings,
   entry: RegistryEntry,
   traversals: ArcTraversalSet,
   dialog: Dialog,
@@ -526,6 +530,7 @@ export function buildActionBrief(
   const workingRoot = selectActionRootTraversal(workingTraversals, entry.arc);
   const accum = createAccumulator(
     entries,
+    referenceBindings,
     entry,
     workingRoot,
     workingTraversals,
@@ -734,7 +739,12 @@ function buildTransitionPayload(
   const latch = accum.transition;
   if (!latch?.position) return undefined;
   const positionEntry = getEntryForRef(entries, latch.position) ?? entry;
-  const positionNode = getNodeForRef(entries, positionEntry, latch.position);
+  const positionNode = getNodeForRef(
+    entries,
+    positionEntry,
+    latch.position,
+    accum.referenceBindings,
+  );
   return {
     exited: [...latch.exited],
     entered: [...latch.entered],
@@ -748,6 +758,7 @@ function buildTransitionPayload(
 
 export function buildPoisonedActionBrief(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
+  referenceBindings: ReferenceBindings,
   entry: RegistryEntry,
   traversals: ArcTraversalSet,
   dialog: Dialog,
@@ -761,15 +772,22 @@ export function buildPoisonedActionBrief(
   rootTraversal.control = undefined;
   rootTraversal.pendingTransition = undefined;
   const message = error instanceof Error ? error.message : String(error);
-  const built = buildActionBrief(entries, entry, working, dialog, [
-    buildPoisonedTraversalIssue(
-      entry.arc,
-      active,
-      entry.root.loc,
-      message,
-      reasonCode ?? runtimeErrorReasonCode(error),
-    ),
-  ]);
+  const built = buildActionBrief(
+    entries,
+    referenceBindings,
+    entry,
+    working,
+    dialog,
+    [
+      buildPoisonedTraversalIssue(
+        entry.arc,
+        active,
+        entry.root.loc,
+        message,
+        reasonCode ?? runtimeErrorReasonCode(error),
+      ),
+    ],
+  );
   if (built.brief.canProgress || built.brief.outcome !== "poisoned") {
     throw new Error("Poisoned action root produced a non-poisoned result");
   }
@@ -1061,7 +1079,7 @@ export function acceptDeflectionReport(
     }
     const entry = state.entries.get(rootRefOf(active.ref));
     const node = entry
-      ? getNodeForRef(state.entries, entry, active.ref)
+      ? getNodeForRef(state.entries, entry, active.ref, state.referenceBindings)
       : undefined;
     if (node)
       clearInvokeStateCrossedByDeflection(active, node, recordedSeg.owner);
@@ -1090,6 +1108,7 @@ export function acceptActionReport(
   rootTraversal.pendingTransition = undefined;
   const accum = createAccumulator(
     state.entries,
+    state.referenceBindings,
     state.entry,
     rootTraversal,
     working,

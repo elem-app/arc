@@ -363,6 +363,7 @@ const expressionRules = {
     kind: oneOf("interruptionReason"),
   }),
   pendingState: expr<"pendingState">({ kind: oneOf("pendingState") }),
+  arcRef: expr<"arcRef">({ kind: oneOf("arcRef"), identifier: name }),
   nodeState: expr<"nodeState">({ kind: oneOf("nodeState"), identifier: name }),
   arithmetic: expr<"arithmetic">({
     kind: oneOf("arithmetic"),
@@ -493,6 +494,7 @@ const localKinds = {
   interruptionId: true,
   interruptionReason: true,
   pendingState: true,
+  arcRef: true,
   nodeState: true,
   arithmetic: true,
   numericUnary: true,
@@ -1019,13 +1021,6 @@ const node: Rule = lazy(() =>
     cells: array(spec("cell")),
     statements: body("action"),
     children: array(node),
-    newcopyAliases: array(
-      record<IR.NewCopyNodeAlias>({
-        identifier: name,
-        target: name,
-        imported: boolean,
-      }),
-    ),
     imports: array(name),
     trigger: optional(body("trigger")),
     deflectWhen: optional(body("resolution")),

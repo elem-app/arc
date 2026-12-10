@@ -1077,7 +1077,7 @@ function Main() {
   });
 
   describe("compose.newcopy", () => {
-    it("parses newcopy targets and synthesizes aliases for anonymous copies", () => {
+    it("parses newcopy entry and loop targets", () => {
       const document = parse(`
 "arc";
 import { Intro } from "intro-arc";
@@ -1104,10 +1104,6 @@ function Main() {
         kind: "enter-loop",
         target: { identifier: "Intro", imported: true, mode: "newcopy" },
       });
-      expect(root.newcopyAliases).toEqual([
-        { identifier: "Child#body/0", target: "Child", imported: false },
-        { identifier: "Intro#body/1", target: "Intro", imported: true },
-      ]);
     });
 
     it("stores newcopy owned children as anonymous copies in ephemeralChildren", () => {
@@ -1328,7 +1324,7 @@ function Main() {
   });
 
   describe("compose.forgetful", () => {
-    it("parses forgetful targets without synthesizing newcopy aliases", () => {
+    it("parses forgetful entry and loop targets", () => {
       const document = parse(`
 "arc";
 import { Intro } from "intro-arc";
@@ -1363,7 +1359,6 @@ function Main() {
           mode: "forgetful",
         },
       });
-      expect(root.newcopyAliases).toEqual([]);
     });
 
     it("forces a forgetful entry of a covered canonical child with preserved cells", () => {

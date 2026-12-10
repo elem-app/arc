@@ -340,13 +340,6 @@ function Main() {
   }
 }
 `);
-      expect(document.roots[0]!.newcopyAliases).toEqual([
-        {
-          identifier: "Child#body/0/0c/0",
-          target: "Child",
-          imported: false,
-        },
-      ]);
 
       const runtime = new Runtime().add("elemid-copy-arc", document).init();
       const seeded = runtime.newTraversal(arc("elemid-copy-arc", "Main"));
@@ -374,7 +367,7 @@ function Main() {
       expect(rootTraversal(done).state).toBe("covered");
     });
 
-    it("validate() reports a corrupted derived newcopy alias", () => {
+    it("validate() reports a noncanonical newcopy statement id", () => {
       const document = parse(`
 "arc";
 
@@ -386,15 +379,11 @@ function Main() {
   }
 }
 `);
-      // Freshly parsed aliases are canonical, so validation flags no id issue.
       expect(
         validate(document).some((issue) => issue.code === "ELEMENT_ID"),
       ).toBe(false);
 
-      // Corrupt the derived alias id. `validate` verifies statement/expression
-      // ids and must verify the stamper's derived aliases too, rather than
-      // leaving the gap for `Runtime.add`'s private restamp to paper over.
-      document.roots[0]!.newcopyAliases[0]!.identifier = "Child#body/wrong";
+      document.roots[0]!.statements[0]!.id = "body/wrong" as ElementId;
       expect(
         validate(document).some((issue) => issue.code === "ELEMENT_ID"),
       ).toBe(true);

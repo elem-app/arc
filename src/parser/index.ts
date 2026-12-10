@@ -298,7 +298,7 @@ export function parse(source: string): Document {
       fn,
       new Set(imports.map((entry) => entry.localName)),
       new Map(hostModules.map((entry) => [entry.localName, entry.module])),
-      new Set(),
+      rootNames,
       new Set(),
       undefined,
     ),
@@ -418,11 +418,12 @@ export function analyzeDocument(
       issues,
       lintIssues,
       cells: [],
-      visibleLocalNodes: new Set(),
+      visibleLocalNodes: new Set(document.roots.map((root) => root.identifier)),
       visibleImportNames: new Set(),
       documentImportNames,
+      documentRoots: new Set(document.roots),
       nodeLookup: new Map(
-        root.children.map((child) => [child.identifier, child]),
+        document.roots.map((root) => [root.identifier, root]),
       ),
       bySeg,
       hostModules: options.hostModules,
@@ -922,8 +923,6 @@ function parseNodeBody(
     cells,
     statements,
     children,
-    // Rebuilt by stampElementIds once ids are stamped; aliases embed ids.
-    newcopyAliases: [],
     imports: [...availableImports],
     trigger,
     deflectWhen,
@@ -1008,41 +1007,6 @@ function parseChannelSchema(
   return schema;
 }
 
-function collectNewCopyNodeAliases(
-  statements: Statement[],
-): Node["newcopyAliases"] {
-  const aliases: Node["newcopyAliases"] = [];
-
-  const visit = (statement: Statement): void => {
-    if (statement.kind === "if") {
-      statement.consequent.forEach(visit);
-      statement.alternate?.forEach(visit);
-      return;
-    }
-    if (statement.kind === "label") {
-      statement.body.forEach(visit);
-      return;
-    }
-    if (statement.kind === "invoke" || statement.kind === "map") {
-      statement.body.forEach(visit);
-      return;
-    }
-    if (
-      (statement.kind === "enter-node" || statement.kind === "enter-loop") &&
-      statement.target.mode === "newcopy"
-    ) {
-      aliases.push({
-        identifier: `${statement.target.identifier}#${statement.id}`,
-        target: statement.target.identifier,
-        imported: statement.target.imported,
-      });
-    }
-  };
-
-  statements.forEach(visit);
-  return aliases;
-}
-
 /**
  * Statement union covered by the element-id walk: the node-body dialect plus
  * every hook dialect (their leaf actions are the shared types, so a single
@@ -1060,8 +1024,7 @@ type StampStatement =
  * Canonical element-id stamper. Derives every statement's and briefable
  * expression's `ElementId` from the document shape — each SEG scope's
  * statements from zero, branch tags on descent, `~n` for briefable
- * expressions in evaluation order — writes them in place, and rebuilds
- * `newcopyAliases` so aliases embed final ids. Idempotent.
+ * expressions in evaluation order — and writes them in place. Idempotent.
  *
  * `parse(...)` stamps its own output and `Runtime.add` stamps its private
  * clone, so hand-built IR needs no manual step there; `analyzeDocument` /
@@ -1099,42 +1062,7 @@ function applyElementIds(
   for (const [list, prefix] of scopes) {
     if (list) applyStatementIds(list, prefix, verify);
   }
-  if (verify) {
-    verifyNewcopyAliases(node, verify);
-  } else {
-    node.newcopyAliases = collectNewCopyNodeAliases(node.statements);
-  }
   for (const child of node.children) applyElementIds(child, verify);
-}
-
-/**
- * Verifies that a node's `newcopyAliases` match what the document shape derives
- * — the verify-mode counterpart to the stamp-mode rebuild. Aliases embed
- * element ids, so a stale or corrupted alias is a canonical-id mismatch like
- * any other, and the public `validate` contract reports it rather than relying
- * on `Runtime.add` restamping its private clone.
- */
-function verifyNewcopyAliases(node: Node, issues: ValidationIssue[]): void {
-  const expected = collectNewCopyNodeAliases(node.statements);
-  const actual = node.newcopyAliases;
-  const matches =
-    actual.length === expected.length &&
-    expected.every((alias, index) => {
-      const found = actual[index];
-      return (
-        found !== undefined &&
-        found.identifier === alias.identifier &&
-        found.target === alias.target &&
-        found.imported === alias.imported
-      );
-    });
-  if (!matches) {
-    issues.push({
-      code: "ELEMENT_ID",
-      message: `Derived newcopyAliases on node "${node.identifier}" do not match the document shape; normalize with stampElementIds`,
-      loc: node.loc,
-    });
-  }
 }
 
 function applyStatementIds(
@@ -3954,6 +3882,7 @@ type ExpressionScope =
 type TargetBinding = "local" | "imported" | "self";
 
 type ReferenceValidationContext = {
+  documentRoots: ReadonlySet<Node>;
   currentNode: Node;
   visibleLocalNodes: ReadonlySet<string>;
   visibleImportNames: ReadonlySet<string>;
@@ -4094,14 +4023,7 @@ function resolveTargetBinding(
   identifier: string,
   references: ReferenceValidationContext,
 ): TargetBinding | undefined {
-  const childNames = new Set(
-    references.currentNode.children.map((child) => child.identifier),
-  );
-  if (
-    identifier === references.currentNode.identifier &&
-    !childNames.has(identifier) &&
-    !references.visibleImportNames.has(identifier)
-  ) {
+  if (references.nodeLookup?.get(identifier) === references.currentNode) {
     return "self";
   }
   if (references.visibleLocalNodes.has(identifier)) return "local";
@@ -4483,6 +4405,7 @@ function validateNode(
     visibleLocalNodes: ReadonlySet<string>;
     visibleImportNames: ReadonlySet<string>;
     documentImportNames: ReadonlySet<string>;
+    documentRoots: ReadonlySet<Node>;
     nodeLookup: Map<string, Node>;
     bySeg: Map<Node, Map<SegKey, NodeReadSet>>;
     hostModules?: ReadonlyMap<string, HostModuleSpec>;
@@ -4508,6 +4431,7 @@ function validateNode(
     expressionScope: "ordinary",
     hostModules: context.hostModules,
     references: {
+      documentRoots: context.documentRoots,
       currentNode: node,
       visibleLocalNodes,
       visibleImportNames,
@@ -4674,12 +4598,12 @@ function validateNode(
       issues: context.issues,
       lintIssues: context.lintIssues,
       cells: cells,
-      // Accumulate all ancestor node names, matching parse-time visibility
-      // (`nextVisibleNodeNames`) and runtime resolution (`resolveLexicalRef`
-      // climbs `lexicalParentRef`). Cells already accumulate above.
+      // Carry ancestor declarations into the child scope; nearer children
+      // shadow them. Cells accumulate independently above.
       visibleLocalNodes,
       visibleImportNames,
       documentImportNames: context.documentImportNames,
+      documentRoots: context.documentRoots,
       nodeLookup,
       bySeg: context.bySeg,
       hostModules: context.hostModules,
@@ -6326,6 +6250,26 @@ function validateExpression(
           message: `Cell cannot be used as an expression value: ${name}`,
         });
         return;
+      }
+      return;
+    }
+    case "arcRef": {
+      const refs = options.references;
+      if (!refs) return;
+      const local = refs.nodeLookup?.get(expression.identifier);
+      if (local && !refs.documentRoots.has(local)) {
+        issues.push({
+          code: "INVALID_ARC_REF",
+          message: `${expression.identifier}.ref requires an Arc root, not a nested node`,
+        });
+      } else if (
+        !local &&
+        !refs.visibleImportNames.has(expression.identifier)
+      ) {
+        issues.push({
+          code: "UNDEFINED_ARC",
+          message: `Unknown Arc: ${expression.identifier}`,
+        });
       }
       return;
     }

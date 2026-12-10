@@ -13,9 +13,16 @@ import {
   channelIsDeclared,
   findCellOwner,
   readChannelValue,
-  resolveRefInTraversal,
 } from "./evaluate.js";
-import { arcToNodeRef, getEntryForRef } from "./refs.js";
+import {
+  boundReadSetReference,
+  declarationReadSet,
+} from "./reference-bindings.js";
+import {
+  arcToNodeRef,
+  resolveOccurrenceRef,
+  traversalToNodeRef,
+} from "./refs.js";
 import { type LeafStep, writeDiffStep } from "./seg.js";
 import { type Accumulator, cellValuesEqual, childState } from "./state.js";
 
@@ -29,7 +36,6 @@ export function captureSnapshot(
   plan: NodeReadSet,
   capturingSeg: SegKey,
   callerTraversal: Traversal,
-  callerNode: Node,
   accum: Accumulator,
 ): StateSnapshot {
   const cells: Record<string, CellValue | undefined> = {};
@@ -47,11 +53,11 @@ export function captureSnapshot(
   }
 
   for (const identifier of plan.nodeIdentifiers) {
-    const ref = resolveRefInTraversal(
-      accum,
-      callerTraversal,
-      callerNode,
-      identifier,
+    const ref = resolveOccurrenceRef(
+      boundReadSetReference(accum.referenceBindings, plan, identifier),
+      traversalToNodeRef(callerTraversal),
+      accum.entries,
+      accum.referenceBindings,
     );
     if (!ref) {
       unresolvedKeys.push(`nodeState:${identifier}`);
@@ -136,14 +142,16 @@ function recordChanged<V>(
  * the entry, or an unknown SEG) forces a conservative re-walk.
  */
 function resolveRewalkPlan(
-  traversal: Traversal,
   node: Node,
   accum: Accumulator,
   capturingSeg: SegKey,
 ): NodeReadSet | undefined {
-  return getEntryForRef(accum.entries, traversal.ref)
-    ?.rewalkPlan?.bySeg.get(node)
-    ?.get(capturingSeg);
+  return declarationReadSet(
+    accum.entries,
+    accum.referenceBindings,
+    node,
+    capturingSeg,
+  );
 }
 
 /**
@@ -180,9 +188,9 @@ export function captureReadSet(
   accum: Accumulator,
 ): StateSnapshot | undefined {
   const capturingSeg = capturingSegKey(accum, node);
-  const plan = resolveRewalkPlan(traversal, node, accum, capturingSeg);
+  const plan = resolveRewalkPlan(node, accum, capturingSeg);
   if (!plan) return undefined;
-  return captureSnapshot(plan, capturingSeg, traversal, node, accum);
+  return captureSnapshot(plan, capturingSeg, traversal, accum);
 }
 
 /**
@@ -200,14 +208,8 @@ export function readSetRewalkStep(
   accum: Accumulator,
 ): LeafStep<void> {
   if (!before) return writeDiffStep(node, true);
-  const plan = resolveRewalkPlan(traversal, node, accum, before.capturingSeg);
+  const plan = resolveRewalkPlan(node, accum, before.capturingSeg);
   if (!plan) return writeDiffStep(node, true);
-  const after = captureSnapshot(
-    plan,
-    before.capturingSeg,
-    traversal,
-    node,
-    accum,
-  );
+  const after = captureSnapshot(plan, before.capturingSeg, traversal, accum);
   return writeDiffStep(node, snapshotChanged(before, after));
 }

@@ -532,10 +532,24 @@ export function expressionToLocalExpression(
     }
     if (
       node.object.type === "Identifier" &&
-      node.property.type === "Identifier" &&
-      node.property.name === "state"
+      (node.object.name === "args" || node.object.name === "returns") &&
+      node.property.type === "Identifier"
     ) {
-      return { kind: "nodeState", identifier: node.object.name };
+      return {
+        kind: "channel",
+        namespace: node.object.name,
+        key: node.property.name,
+      };
+    }
+    if (
+      node.object.type === "Identifier" &&
+      node.property.type === "Identifier" &&
+      (node.property.name === "state" || node.property.name === "ref")
+    ) {
+      return {
+        kind: node.property.name === "ref" ? "arcRef" : "nodeState",
+        identifier: node.object.name,
+      };
     }
     if (
       node.property.type === "Identifier" &&
@@ -546,17 +560,6 @@ export function expressionToLocalExpression(
         availableHostModules,
       );
       if (array) return { kind: "arrayLength", array };
-    }
-    if (
-      node.object.type === "Identifier" &&
-      (node.object.name === "args" || node.object.name === "returns") &&
-      node.property.type === "Identifier"
-    ) {
-      return {
-        kind: "channel",
-        namespace: node.object.name,
-        key: node.property.name,
-      };
     }
     // `span.item` / `span.index` read the current `$map` member. The owner is
     // `map` — the only span owner in v1; other owners join as they land.

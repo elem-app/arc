@@ -16,6 +16,10 @@ The natural-language channel you author for that worker is **semantic text**: th
 
 Most anti-patterns below are a leak across this boundary: control vocabulary leaking into semantic text, or a semantic judgment that should live in text leaking into control structure.
 
+### Passing an Arc to the host
+
+Use `Research.ref` when a host operation needs the identity of an imported or same-document Arc. It produces the registered reference string; the host operation defines what to do with it. Store a host call's returned instructions in a `Str()` cell with `$set(...)`, then interpolate that cell beside the work where the instructions apply. Reading `.ref` itself starts no work.
+
 ### Functions in Arc
 
 Arc borrows from JavaScript's two function-definition syntaxes — `function` and arrow — and enforces a role for each: a node must be a `function`, while a hook, an `invoke(...)` body, and a `$map` callback must be an arrow. The two differ in whether the invocation is remembered and what state they carry:

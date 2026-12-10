@@ -11,7 +11,10 @@ import {
   type NodeRef,
   type Traversal,
 } from "../types/runtime.js";
-
+import type {
+  BoundDeclaration,
+  ReferenceBindings,
+} from "./reference-bindings.js";
 import type { RegistryEntry } from "./state.js";
 
 // Lookup helpers receive the registry, so they use its identity to find the cache here.
@@ -53,7 +56,18 @@ export function toAnonymousCopyRef(
   stmtId: ElementId,
 ): NodeRef {
   const owner = toNodeRefParts(traversalToNodeRef(ownerTraversal));
-  return toNodeRef(owner.source, [...owner.path, `${identifier}#${stmtId}`]);
+  return toNodeRef(owner.source, [
+    ...owner.path,
+    anonymousCopySegment(identifier, stmtId),
+  ]);
+}
+
+/** The decoded address segment identifying one anonymous copy statement. */
+export function anonymousCopySegment(
+  identifier: string,
+  stmtId: ElementId,
+): string {
+  return `${identifier}#${stmtId}`;
 }
 
 export function getEntryForRef(
@@ -84,121 +98,79 @@ export function getNodeForRef(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
   entry: RegistryEntry,
   ref: ArcRef | NodeRef,
+  bindings: ReferenceBindings,
 ): Node | undefined {
   const cache = resolvedNodes.get(entries)?.get(entry);
   const cached = cache?.get(ref);
   if (cached) return cached;
-  const node = resolveNode(entries, entry, ref);
+  const node = decodeOccurrence(entries, ref, bindings)?.at(-1)?.declaration
+    .node;
   if (node) cache?.set(ref, node);
   return node;
 }
 
-function resolveNode(
+/** Decode addresses structurally; copy sites point directly to registered declarations. */
+function decodeOccurrence(
   entries: ReadonlyMap<ArcRef, RegistryEntry>,
-  entry: RegistryEntry,
   ref: ArcRef | NodeRef,
-): Node | undefined {
-  const target = isArcRef(ref) ? arcToNodeRef(ref) : ref;
-  const targetParts = toNodeRefParts(target);
-  const entryParts = toArcRefParts(entry.arc);
-  if (targetParts.source !== entryParts.source) return undefined;
-
-  let currentEntry: RegistryEntry | undefined = entry;
-  let currentNode: Node | undefined = currentEntry.root;
-  let currentRef: NodeRef = toNodeRef(targetParts.source, [
-    targetParts.path[0]!,
-  ]);
-  if (targetParts.path[0] !== currentNode.identifier) return undefined;
-
-  for (const part of targetParts.path.slice(1)) {
-    if (!currentNode || !currentEntry) return undefined;
-
-    const directChild: Node | undefined = currentNode.children.find(
-      (child) => child.identifier === part,
+  bindings: ReferenceBindings,
+): { declaration: BoundDeclaration; length: number }[] | undefined {
+  const parts = toNodeRefParts(isArcRef(ref) ? arcToNodeRef(ref) : ref);
+  const root = entries.get(toArcRef(parts.source, parts.path[0] ?? ""))?.root;
+  if (!root) return undefined;
+  let declaration = bindings.declarations.get(root);
+  if (!declaration) throw new Error(`Unbound declaration: ${root.identifier}`);
+  const prefixes = [{ declaration, length: 1 }];
+  for (let index = 1; index < parts.path.length; index++) {
+    const segment = parts.path[index]!;
+    const child: Node | undefined = declaration.node.children.find(
+      (node) => node.identifier === segment,
     );
-    if (directChild) {
-      currentNode = directChild;
-      currentRef = toNodeRef(targetParts.source, [
-        ...toNodeRefParts(currentRef).path,
-        directChild.identifier,
-      ]);
-      continue;
-    }
-
-    const alias = currentNode.newcopyAliases.find(
-      (aliasEntry) => aliasEntry.identifier === part,
-    );
-    if (!alias) return undefined;
-
-    const resolvedRef = resolveLexicalRef(
-      entries,
-      currentEntry,
-      currentRef,
-      currentNode,
-      alias.target,
-      alias.imported,
-    );
-    if (!resolvedRef) return undefined;
-
-    if (isArcRef(resolvedRef)) {
-      currentEntry = entries.get(resolvedRef);
-      currentNode = currentEntry?.root;
-      currentRef = arcToNodeRef(resolvedRef);
-      continue;
-    }
-
-    currentEntry = getEntryForRef(entries, resolvedRef);
-    if (!currentEntry) return undefined;
-    currentRef = resolvedRef;
-    currentNode = getNodeForRef(entries, currentEntry, resolvedRef);
-    if (!currentNode) return undefined;
+    declaration = child
+      ? bindings.declarations.get(child)
+      : bindings.copyTargets.get(declaration.node)?.get(segment);
+    if (!declaration) return undefined;
+    prefixes.push({ declaration, length: index + 1 });
   }
-
-  return currentNode;
+  return prefixes;
 }
 
-export function resolveLexicalRef(
-  entries: ReadonlyMap<ArcRef, RegistryEntry>,
-  entry: RegistryEntry,
+/** Select a bound declaration's named occurrence relative to the executing owner. */
+export function resolveOccurrenceRef(
+  target: BoundDeclaration,
   ownerRef: NodeRef,
-  ownerNode: Node,
-  identifier: string,
-  importedHint?: boolean,
+  entries: ReadonlyMap<ArcRef, RegistryEntry>,
+  bindings: ReferenceBindings,
 ): ArcRef | NodeRef | undefined {
-  const ownerParts = toNodeRefParts(ownerRef);
-
-  if (importedHint !== true) {
-    const localChild = ownerNode.children.find(
-      (child) => child.identifier === identifier,
-    );
-    if (localChild) {
-      return toNodeRef(ownerParts.source, [
-        ...ownerParts.path,
-        localChild.identifier,
-      ]);
-    }
+  if (target.kind === "arc") return target.ref;
+  const chain: BoundDeclaration[] = [target];
+  const ancestors = new Map<BoundDeclaration, number>();
+  let root: BoundDeclaration = target;
+  while (root.kind === "node") {
+    root = root.parent;
+    ancestors.set(root, chain.length);
+    chain.push(root);
   }
-
-  if (
-    importedHint !== false &&
-    ownerNode.imports.includes(identifier) &&
-    entry.importRefs[identifier]
-  ) {
-    return entry.importRefs[identifier];
+  const prefixes = decodeOccurrence(entries, ownerRef, bindings);
+  if (!prefixes) return undefined;
+  const parts = toNodeRefParts(ownerRef);
+  for (let index = prefixes.length - 1; index >= 0; index--) {
+    const prefix = prefixes[index]!;
+    const ancestorIndex = ancestors.get(prefix.declaration);
+    if (ancestorIndex === undefined) continue;
+    const suffix = chain
+      .slice(0, ancestorIndex)
+      .reverse()
+      .map((declaration) => declaration.node.identifier);
+    return toNodeRef(parts.source, [
+      ...parts.path.slice(0, prefix.length),
+      ...suffix,
+    ]);
   }
-
-  const parentRef = lexicalParentRef(ownerRef);
-  if (!parentRef) return undefined;
-  const parentEntry = getEntryForRef(entries, parentRef) ?? entry;
-  const parentNode = getNodeForRef(entries, parentEntry, parentRef);
-  if (!parentNode) return undefined;
-  return resolveLexicalRef(
-    entries,
-    parentEntry,
-    parentRef,
-    parentNode,
-    identifier,
-    importedHint,
+  const { source } = toArcRefParts(root.ref);
+  return toNodeRef(
+    source,
+    chain.reverse().map((declaration) => declaration.node.identifier),
   );
 }
 

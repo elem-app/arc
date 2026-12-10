@@ -1,6 +1,6 @@
 {
   "name": "@elem-app/arc",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Parser and runtime for Arc scripts",
   "private": true,
   "type": "module",

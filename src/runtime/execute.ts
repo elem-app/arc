@@ -72,7 +72,6 @@ import {
   renderNodeGuidance,
   renderSemanticText,
   requireArrayValue,
-  resolveRefInTraversal,
   runtimeArrayElementSpec,
   truthy,
   writeOwnedCellPath,
@@ -94,14 +93,14 @@ import {
   readValuePin,
   recordValuePin,
 } from "./pins.js";
+import { boundReference } from "./reference-bindings.js";
 import {
   arcToNodeRef,
   findTraversalInSet,
   formatRef,
   getEntryForRef,
   getNodeForRef,
-  resolveLexicalRef,
-  rootRefOf,
+  resolveOccurrenceRef,
   toAnonymousCopyRef,
   traversalToNodeRef,
 } from "./refs.js";
@@ -536,6 +535,7 @@ export function continueArc(accum: Accumulator): void {
     accum.entries,
     accum.entry,
     accum.traversal.ref,
+    accum.referenceBindings,
   );
   if (!rootNode)
     throw new Error(
@@ -554,7 +554,12 @@ export function continueArc(accum: Accumulator): void {
 
 function nodeForTraversal(accum: Accumulator, traversal: Traversal): Node {
   const entry = getEntryForRef(accum.entries, traversal.ref) ?? accum.entry;
-  const node = getNodeForRef(accum.entries, entry, traversal.ref);
+  const node = getNodeForRef(
+    accum.entries,
+    entry,
+    traversal.ref,
+    accum.referenceBindings,
+  );
   if (!node) {
     throw new Error(
       `Unknown traversal node: ${formatRef(traversalToNodeRef(traversal))}`,
@@ -1333,7 +1338,7 @@ function runEnterAction(
   statement: Extract<ActionStatement, { kind: "enter-node" | "enter-loop" }>,
   accum: Accumulator,
 ): LeafStep<void> {
-  const target = resolveEnterTarget(accum, traversal, node, statement);
+  const target = resolveEnterTarget(accum, traversal, statement);
   if (!target) {
     throw new Error(
       `Missing child node implementation: ${statement.target.identifier}`,
@@ -2427,7 +2432,7 @@ function evaluateCatchDeflection(
  * the value `escaped(Target)` matches against as the deflection crosses
  * this parent boundary. A canonical or forgetful entry's traversal ref already
  * is the target; a `newcopy` entry's ref is an anonymous copy, so resolve it
- * back through the owner's copy alias to the canonical node/arc the author
+ * back through the owner's bound copy site to the canonical node/arc the author
  * named.
  */
 function entryTargetRefOf(
@@ -2440,19 +2445,20 @@ function entryTargetRefOf(
   const ownerRef = toNodeRef(parts.source, parts.path.slice(0, -1));
   const ownerEntry = getEntryForRef(accum.entries, ownerRef);
   if (!ownerEntry) return undefined;
-  const ownerNode = getNodeForRef(accum.entries, ownerEntry, ownerRef);
-  if (!ownerNode) return undefined;
-  const alias = ownerNode.newcopyAliases.find(
-    (entry) => entry.identifier === last,
-  );
-  if (!alias) return undefined;
-  const resolved = resolveLexicalRef(
+  const ownerNode = getNodeForRef(
     accum.entries,
     ownerEntry,
     ownerRef,
-    ownerNode,
-    alias.target,
-    alias.imported,
+    accum.referenceBindings,
+  );
+  if (!ownerNode) return undefined;
+  const target = accum.referenceBindings.copyTargets.get(ownerNode)?.get(last);
+  if (!target) return undefined;
+  const resolved = resolveOccurrenceRef(
+    target,
+    ownerRef,
+    accum.entries,
+    accum.referenceBindings,
   );
   if (!resolved) return undefined;
   return isArcRef(resolved) ? arcToNodeRef(resolved) : resolved;
@@ -2706,41 +2712,27 @@ function prepareForgetfulTraversalEntry(
 function resolveEnterTarget(
   accum: Accumulator,
   traversal: Traversal,
-  node: Node,
   statement: Extract<ActionStatement, { kind: "enter-node" | "enter-loop" }>,
 ): ResolvedEnterTarget | undefined {
-  const ownerEntry =
-    getEntryForRef(accum.entries, traversal.ref) ?? accum.entry;
-
+  const target = boundReference(accum.referenceBindings, statement.target);
   if (statement.target.mode === "newcopy") {
     const ref = toAnonymousCopyRef(
       traversal,
       statement.target.identifier,
       statement.id,
     );
-    const copyNode = getNodeForRef(accum.entries, ownerEntry, ref);
-    if (!copyNode) return undefined;
-    return { kind: "anonymous-copy", ref, node: copyNode };
+    return { kind: "anonymous-copy", ref, node: target.node };
   }
-
-  const ref = resolveRefInTraversal(
-    accum,
-    traversal,
-    node,
-    statement.target.identifier,
-    statement.target.imported,
+  const ref = resolveOccurrenceRef(
+    target,
+    traversalToNodeRef(traversal),
+    accum.entries,
+    accum.referenceBindings,
   );
   if (!ref) return undefined;
-
-  if (!isArcRef(ref)) {
-    const ownedNode = getNodeForRef(accum.entries, ownerEntry, ref);
-    if (ownedNode) return { kind: "owned", ref, node: ownedNode };
-  }
-
-  const importedRef = rootRefOf(ref);
-  const importedEntry = accum.entries.get(importedRef);
-  if (!importedEntry) return undefined;
-  return { kind: "referenced", ref: importedRef, entry: importedEntry };
+  if (!isArcRef(ref)) return { kind: "owned", ref, node: target.node };
+  const entry = accum.entries.get(ref);
+  return entry && { kind: "referenced", ref, entry };
 }
 
 function applyEnterChannels(

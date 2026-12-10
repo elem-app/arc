@@ -6,6 +6,7 @@ import type {
   ArrayReference,
   Cell,
   EnterChannelBindingSource,
+  MapAction,
   MapResultsTarget,
   Node,
   NodeSignature,
@@ -25,7 +26,7 @@ import {
 } from "../types/spec.js";
 import type { RegistryEntry } from "./state.js";
 
-type MapBindingContext = {
+export type MapBindingContext = {
   receiver?: ArrayElementSpec;
   result?: ArrayElementSpec;
 };
@@ -74,146 +75,17 @@ export function resolveImportRefs(
   return { entries: result, issues };
 }
 
-/**
- * Validates every imported enter binding with the lexical and map context of
- * its original statement. The caller runs this against a prospective resolved
- * registry and commits only after the complete walk succeeds.
- */
-export function validateImportedChannelBindings(
-  entries: ReadonlyMap<ArcRef, RegistryEntry>,
-): RuntimeRegistryIssue[] {
-  const issues: RuntimeRegistryIssue[] = [];
-  for (const entry of entries.values()) {
-    validateNodeImportedBindings(entry.root, [], entry, entries, issues);
-  }
-  return issues;
-}
-
-function validateNodeImportedBindings(
-  node: Node,
-  ancestorCells: readonly Cell[],
-  entry: RegistryEntry,
-  entries: ReadonlyMap<ArcRef, RegistryEntry>,
-  issues: RuntimeRegistryIssue[],
-): void {
-  const cells = [...ancestorCells, ...node.cells];
-  walkStatements(
-    node.statements,
-    node,
-    cells,
-    undefined,
-    entry,
-    entries,
-    issues,
-  );
-  for (const child of node.children) {
-    validateNodeImportedBindings(child, cells, entry, entries, issues);
-  }
-}
-
-function walkStatements(
-  statements: readonly Statement[],
-  callerNode: Node,
-  cells: readonly Cell[],
-  map: MapBindingContext | undefined,
-  entry: RegistryEntry,
-  entries: ReadonlyMap<ArcRef, RegistryEntry>,
-  issues: RuntimeRegistryIssue[],
-): void {
-  for (const statement of statements) {
-    switch (statement.kind) {
-      case "enter-node":
-      case "enter-loop":
-        checkEnterBinding(
-          statement,
-          callerNode,
-          cells,
-          map,
-          entry,
-          entries,
-          issues,
-        );
-        break;
-      case "if":
-        walkStatements(
-          statement.consequent,
-          callerNode,
-          cells,
-          map,
-          entry,
-          entries,
-          issues,
-        );
-        if (statement.alternate) {
-          walkStatements(
-            statement.alternate,
-            callerNode,
-            cells,
-            map,
-            entry,
-            entries,
-            issues,
-          );
-        }
-        break;
-      case "label":
-      case "invoke":
-        walkStatements(
-          statement.body,
-          callerNode,
-          cells,
-          map,
-          entry,
-          entries,
-          issues,
-        );
-        break;
-      case "map":
-        walkStatements(
-          statement.body,
-          callerNode,
-          cells,
-          {
-            receiver: arrayReferenceElementSpec(
-              statement.receiver,
-              cells,
-              callerNode.signature,
-            ),
-            result:
-              statement.results === undefined
-                ? undefined
-                : mapResultsElementSpec(statement.results, cells),
-          },
-          entry,
-          entries,
-          issues,
-        );
-        break;
-      default:
-        break;
-    }
-  }
-}
-
-function checkEnterBinding(
+/** Validate one resolved imported entry using the initialization walk's context. */
+export function validateImportedEnterBindings(
   statement: Extract<Statement, { kind: "enter-node" | "enter-loop" }>,
+  targetSignature: NodeSignature | undefined,
   callerNode: Node,
   cells: readonly Cell[],
   map: MapBindingContext | undefined,
   entry: RegistryEntry,
-  entries: ReadonlyMap<ArcRef, RegistryEntry>,
   issues: RuntimeRegistryIssue[],
 ): void {
   if (!statement.target.imported) return;
-  const targetArc = entry.importRefs[statement.target.identifier];
-  if (!targetArc) return;
-  const target = entries.get(targetArc);
-  if (!target) {
-    throw new Error(
-      `Resolved import ${statement.target.identifier} is missing from the prospective registry`,
-    );
-  }
-  const targetSignature = target.root.signature;
   const label = statement.kind === "enter-loop" ? "$enterLoop" : "$enter";
 
   checkBindings(
@@ -353,6 +225,21 @@ function findInnermostCell(
     if (cells[index]!.name === name) return cells[index];
   }
   return undefined;
+}
+
+/** Channel specs available through span inside one map callback. */
+export function resolveMapBindingContext(
+  statement: MapAction,
+  cells: readonly Cell[],
+  signature: NodeSignature | undefined,
+): MapBindingContext {
+  return {
+    receiver: arrayReferenceElementSpec(statement.receiver, cells, signature),
+    result:
+      statement.results === undefined
+        ? undefined
+        : mapResultsElementSpec(statement.results, cells),
+  };
 }
 
 function arrayReferenceElementSpec(

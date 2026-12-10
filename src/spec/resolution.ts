@@ -584,6 +584,7 @@ export function resolveProducer(
     case "interruptionId":
     case "interruptionReason":
     case "pendingState":
+    case "arcRef":
     case "nodeState":
       return resolvedFact(stringOperandRule.result);
     case "arithmetic":

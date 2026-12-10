@@ -69,7 +69,6 @@ import {
 import {
   isArcRef,
   qualifiedBriefSite,
-  type ArcRef,
   type NodeRef,
   type NodeState,
   type Traversal,
@@ -114,6 +113,7 @@ import {
   settleHostCallPin,
   settleJudgmentPin,
 } from "./pins.js";
+import { boundReference } from "./reference-bindings.js";
 import {
   arcToNodeRef,
   findTraversalInSet,
@@ -121,7 +121,7 @@ import {
   getEntryForRef,
   getNodeForRef,
   lexicalParentRef,
-  resolveLexicalRef,
+  resolveOccurrenceRef,
   traversalToNodeRef,
 } from "./refs.js";
 import { runtimeError } from "./report-validation.js";
@@ -1593,7 +1593,7 @@ function computeLocalExpression(
     case "deflectionEscaped":
       return {
         status: "resolved",
-        value: deflectionEscaped(expression.target, traversal, node, accum),
+        value: deflectionEscaped(expression.target, traversal, accum),
       };
     case "span": {
       if (!accum.mapMember) {
@@ -1668,12 +1668,18 @@ function computeLocalExpression(
       }
       return { status: "resolved", value: control.reason };
     }
+    case "arcRef": {
+      const target = boundReference(accum.referenceBindings, expression);
+      if (target.kind !== "arc")
+        throw new Error("Arc reference bound to a nested node");
+      return { status: "resolved", value: target.ref };
+    }
     case "nodeState": {
-      const ref = resolveRefInTraversal(
-        accum,
-        traversal,
-        node,
-        expression.identifier,
+      const ref = resolveOccurrenceRef(
+        boundReference(accum.referenceBindings, expression),
+        traversalToNodeRef(traversal),
+        accum.entries,
+        accum.referenceBindings,
       );
       return {
         status: "resolved",
@@ -1810,7 +1816,6 @@ export function requireArrayValue(
 function deflectionEscaped(
   target: EnterTarget,
   traversal: Traversal,
-  node: Node,
   accum: Accumulator,
 ): boolean {
   const control = traversal.control;
@@ -1826,48 +1831,17 @@ function deflectionEscaped(
   const from = control.deflection.from;
   if (!from) return false;
 
-  const ref = resolveRefInTraversal(
-    accum,
-    traversal,
-    node,
-    target.identifier,
-    target.imported,
-  );
-  if (!ref) {
-    if (targetsEnclosingNode(target, node)) return false;
-    throw new Error(
-      `Internal invariant violation: deflection target ${target.identifier} could not be resolved`,
-    );
-  }
-  return (isArcRef(ref) ? arcToNodeRef(ref) : ref) === from;
-}
-
-function targetsEnclosingNode(target: EnterTarget, node: Node): boolean {
-  return (
-    !target.imported &&
-    target.identifier === node.identifier &&
-    !node.children.some((child) => child.identifier === target.identifier) &&
-    !node.imports.includes(target.identifier)
-  );
-}
-
-export function resolveRefInTraversal(
-  accum: Accumulator,
-  traversal: Traversal,
-  node: Node,
-  identifier: string,
-  importedHint?: boolean,
-): ArcRef | NodeRef | undefined {
-  const entry = getEntryForRef(accum.entries, traversal.ref);
-  if (!entry) return undefined;
-  return resolveLexicalRef(
-    accum.entries,
-    entry,
+  const ref = resolveOccurrenceRef(
+    boundReference(accum.referenceBindings, target),
     traversalToNodeRef(traversal),
-    node,
-    identifier,
-    importedHint,
+    accum.entries,
+    accum.referenceBindings,
   );
+  if (!ref)
+    throw new Error(
+      `Deflection target occurrence could not be resolved: ${target.identifier}`,
+    );
+  return (isArcRef(ref) ? arcToNodeRef(ref) : ref) === from;
 }
 
 export function findCellOwner(
@@ -1879,7 +1853,12 @@ export function findCellOwner(
   while (ref) {
     const entry = getEntryForRef(accum.entries, ref);
     if (!entry) return undefined;
-    const node = getNodeForRef(accum.entries, entry, ref);
+    const node = getNodeForRef(
+      accum.entries,
+      entry,
+      ref,
+      accum.referenceBindings,
+    );
     const found = node?.cells.find((item) => item.name === cell);
     if (found) {
       const ownerTraversal = findTraversalInSet(accum.traversals, ref);
@@ -2076,7 +2055,9 @@ export function nodeForTraversal(
 ): Node | undefined {
   const ref = traversalToNodeRef(traversal);
   const entry = getEntryForRef(accum.entries, traversal.ref);
-  return entry ? getNodeForRef(accum.entries, entry, ref) : undefined;
+  return entry
+    ? getNodeForRef(accum.entries, entry, ref, accum.referenceBindings)
+    : undefined;
 }
 
 /** Whether the traversal's node declares the given channel key in its signature. */

@@ -244,11 +244,24 @@ export type SatisfiesExpression = {
   spec: ChannelSpec;
 };
 
+/** Reads the canonical reference of a lexically visible Arc root. */
+export type ArcReferenceExpression = {
+  kind: "arcRef";
+  identifier: string;
+};
+
+/** A state read of a lexically bound root or nested node. */
+export type NodeStateExpression = {
+  kind: "nodeState";
+  identifier: string;
+};
+
 /** Expressions the runtime resolves locally. */
 export type LocalExpression =
   | LiteralExpression
   | SlotReference
   | SatisfiesExpression
+  | ArcReferenceExpression
   | { kind: "isUnset"; cell: string }
   | { kind: "channelIsUnset"; namespace: ChannelNamespace; key: string }
   | FieldReference
@@ -268,7 +281,7 @@ export type LocalExpression =
   | { kind: "interruptionId" }
   | { kind: "interruptionReason" }
   | { kind: "pendingState" }
-  | { kind: "nodeState"; identifier: string }
+  | NodeStateExpression
   | ArithmeticExpression<LocalExpression>
   | NumericUnaryExpression<LocalExpression>;
 
@@ -881,13 +894,6 @@ export type HostModuleBinding = {
   loc?: SourceRange;
 };
 
-/** Synthetic alias used only for `newcopy(...)` definition lookup. */
-export type NewCopyNodeAlias = {
-  identifier: string;
-  target: string;
-  imported: boolean;
-};
-
 /** How a SEG continues after a resolved action changes its captured read set. */
 export type WriteDiffMode = "rewalk" | "advance";
 
@@ -900,7 +906,7 @@ export type WriteDiffMode = "rewalk" | "advance";
  * only.
  */
 // Absence conventions, by kind:
-// - Collection fields (`cells`, `statements`, `children`, `newcopyAliases`,
+// - Collection fields (`cells`, `statements`, `children`,
 //   `imports`) are always present and empty when the node declares none, so a
 //   walk can iterate them unguarded.
 // - Hook fields (`trigger`, `deflectWhen`, `catchDeflection`, `catchInterruption`,
@@ -924,7 +930,6 @@ export type Node = {
   cells: Cell[];
   statements: Statement[];
   children: Node[];
-  newcopyAliases: NewCopyNodeAlias[];
   imports: string[];
   trigger?: TriggerStatement[];
   deflectWhen?: ResolutionStatement[];

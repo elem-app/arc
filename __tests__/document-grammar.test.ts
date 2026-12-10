@@ -65,7 +65,6 @@ function emptyDocument(): Document {
         cells: [],
         children: [],
         statements: [],
-        newcopyAliases: [],
         imports: [],
       },
     ],
@@ -179,6 +178,7 @@ const expressions = {
   interruptionId: { kind: "interruptionId" },
   interruptionReason: { kind: "interruptionReason" },
   pendingState: { kind: "pendingState" },
+  arcRef: { kind: "arcRef", identifier: "Main" },
   nodeState: { kind: "nodeState", identifier: "Child" },
   arithmetic: { kind: "arithmetic", op: "+", left: num, right: num },
   numericUnary: { kind: "numericUnary", op: "-", argument: num },
@@ -335,11 +335,6 @@ const examples: Example[] = [
     },
     ["hostModules", 0],
     ["loc"],
-  ),
-  example(
-    "newcopy alias",
-    { identifier: "copy", target: "Child", imported: false },
-    [...rootPath, "newcopyAliases", 0],
   ),
   example("source range", loc, [...rootPath, "loc"]),
   example(
