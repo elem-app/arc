@@ -840,22 +840,26 @@ function statement(role: Body): Rule {
       kind: oneOf("observe"),
       target: cellTarget,
       question: optional(semanticChild),
+      hostParams: optional(payload),
     }),
     observeOrAsk: stmt<"observeOrAsk">({
       ...meta,
       kind: oneOf("observeOrAsk"),
       target: cellTarget,
       question: optional(semanticChild),
+      hostParams: optional(payload),
     }),
     observeGroup: stmt<"observeGroup">({
       ...meta,
       kind: oneOf("observeGroup"),
       targets: groupTargets,
+      hostParams: optional(payload),
     }),
     observeOrAskGroup: stmt<"observeOrAskGroup">({
       ...meta,
       kind: oneOf("observeOrAskGroup"),
       targets: groupTargets,
+      hostParams: optional(payload),
     }),
     set: stmt<"set">({
       ...meta,

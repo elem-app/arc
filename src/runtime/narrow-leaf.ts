@@ -16,6 +16,7 @@ import {
   applySet,
   applySetReturn,
   applyUnset,
+  withHostParams,
   type ActionOutcome,
 } from "./evaluate.js";
 import { blockTraversal, writeDiffStep, type LeafStep } from "./seg.js";
@@ -99,10 +100,14 @@ function applyNarrowLeaf(
   switch (leaf.kind) {
     case "observe":
     case "observeOrAsk":
-      return applyObserve(leaf, traversal, node, accum);
+      return withHostParams(node, accum, leaf.hostParams, () =>
+        applyObserve(leaf, traversal, node, accum),
+      );
     case "observeGroup":
     case "observeOrAskGroup":
-      return applyObserveGroup(leaf, traversal, node, accum);
+      return withHostParams(node, accum, leaf.hostParams, () =>
+        applyObserveGroup(leaf, traversal, node, accum),
+      );
     case "set":
       return applySet(leaf, traversal, node, accum);
     case "unset":

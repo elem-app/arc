@@ -5,6 +5,7 @@ import type {
   InstructionBrief,
   InstructionReport,
   NodeTransition,
+  ProjectDialog,
   RuntimeIssue,
   TerminalBrief,
   TriggerBrief,
@@ -18,7 +19,7 @@ import type {
   NodeRef,
 } from "../types/runtime.js";
 import { catchSegKey, hookSegKey, nodeSegKey } from "../types/runtime.js";
-import { clonePayloadValue, type Dialog } from "../types/value.js";
+import { clonePayloadValue } from "../types/value.js";
 import {
   clearInvokeStateCrossedByDeflection,
   continueArc,
@@ -314,7 +315,7 @@ export function buildTriggerBrief(
   referenceBindings: ReferenceBindings,
   triggerEntries: ReadonlyMap<ArcRef, RegistryEntry>,
   traversals: ArcTraversalSet,
-  dialog: Dialog,
+  projectDialog: ProjectDialog,
   report: TriggerReport = {},
   priorReport: TriggerReport = {},
   priorCandidates?: ReadonlyMap<ArcRef, TriggerCandidateState>,
@@ -378,7 +379,7 @@ export function buildTriggerBrief(
       entry,
       base,
       [base],
-      dialog,
+      projectDialog,
       "plan",
       "trigger",
     );
@@ -492,8 +493,7 @@ function allowedMovesForActionBrief(
 
   allowedMoves.add("poison");
   if (transition) {
-    // A transition brief carries no other work; proceed acknowledges it with a
-    // freshly projected dialog. Deflect is never enabled by a transition.
+    // A transition carries no other work and requires a bare acknowledgement.
     allowedMoves.add("proceed");
     return [...allowedMoves];
   }
@@ -523,7 +523,7 @@ export function buildActionBrief(
   referenceBindings: ReferenceBindings,
   entry: RegistryEntry,
   traversals: ArcTraversalSet,
-  dialog: Dialog,
+  projectDialog: ProjectDialog,
   leadingIssues: RuntimeIssue[] = [],
 ): BuiltActionOutput {
   const workingTraversals = cloneTraversalSet(traversals);
@@ -534,7 +534,7 @@ export function buildActionBrief(
     entry,
     workingRoot,
     workingTraversals,
-    dialog,
+    projectDialog,
     "plan",
     "action",
   );
@@ -761,7 +761,7 @@ export function buildPoisonedActionBrief(
   referenceBindings: ReferenceBindings,
   entry: RegistryEntry,
   traversals: ArcTraversalSet,
-  dialog: Dialog,
+  projectDialog: ProjectDialog,
   active: NodeRef,
   error: unknown,
   reasonCode?: string,
@@ -777,7 +777,7 @@ export function buildPoisonedActionBrief(
     referenceBindings,
     entry,
     working,
-    dialog,
+    projectDialog,
     [
       buildPoisonedTraversalIssue(
         entry.arc,
@@ -1095,24 +1095,19 @@ export function acceptDeflectionReport(
 
 export function acceptActionReport(
   state: ActionBriefState,
-  dialog: Dialog,
   report: ActionReport,
 ): {
   traversals: ArcTraversalSet;
 } {
   const working = cloneTraversalSet(state.traversals);
   const rootTraversal = selectActionRootTraversal(working, state.entry.arc);
-  // An accepted report acknowledges any pending transition: the dialog supplied
-  // with it is the fresh view, and the apply walk starts with an empty latch so
-  // the gate passes.
-  rootTraversal.pendingTransition = undefined;
   const accum = createAccumulator(
     state.entries,
     state.referenceBindings,
     state.entry,
     rootTraversal,
     working,
-    dialog,
+    state.projectDialog,
     "apply",
     "action",
   );

@@ -93,7 +93,9 @@ function Main() {
         };
         const runtime = makeRuntime();
         const entry = actionProgress(
-          runtime.enterArc(arc("initializer-entry", "Main"), dialog("parent")),
+          runtime.enterArc(arc("initializer-entry", "Main"), () =>
+            dialog("parent"),
+          ),
         );
         expect(entry.transition).toBeDefined();
         expect(entry.judgments).toEqual([]);
@@ -102,31 +104,26 @@ function Main() {
         expect(serialized).not.toContain("parent.md");
 
         const restoredRuntime = makeRuntime();
+        let currentDialog: Dialog = dialog("restoring");
         const restored = actionProgress(
           restoredRuntime.start(
             JSON.parse(serialized) as ArcTraversalSet,
-            dialog("restoring"),
+            () => currentDialog,
           ),
         );
         expect(restored.transition).toEqual(entry.transition);
         expect(JSON.stringify(restored.traversals)).toBe(serialized);
+        currentDialog = dialog("rejected");
         const rejected = actionProgress(
-          restoredRuntime.progress(
-            restored,
-            { move: "deflect" },
-            dialog("rejected"),
-          ),
+          restoredRuntime.progress(restored, { move: "deflect" }),
         );
         expect(rejected.issues[0]?.kind).toBe("invalid-report");
         expect(rejected.transition).toEqual(entry.transition);
         expect(JSON.stringify(rejected.traversals)).toBe(serialized);
 
+        currentDialog = dialog("child");
         const guard = actionProgress(
-          restoredRuntime.progress(
-            rejected,
-            { move: "proceed" },
-            dialog("child"),
-          ),
+          restoredRuntime.progress(rejected, { move: "proceed" }),
         );
         expect(guard.transition).toBeUndefined();
         expect(guard.judgments).toHaveLength(1);
@@ -134,18 +131,14 @@ function Main() {
         const restoredGuard = actionProgress(
           finalRuntime.start(
             JSON.parse(JSON.stringify(guard.traversals)) as ArcTraversalSet,
-            dialog("later"),
+            () => dialog("later"),
           ),
         );
         const work = actionProgress(
-          finalRuntime.progress(
-            restoredGuard,
-            {
-              move: "proceed",
-              judgments: { [restoredGuard.judgments[0]!.id]: false },
-            },
-            dialog("later"),
-          ),
+          finalRuntime.progress(restoredGuard, {
+            move: "proceed",
+            judgments: { [restoredGuard.judgments[0]!.id]: false },
+          }),
         );
         expect(work.instructions[0]?.text).toEqual([
           { kind: "text", value: "use " },
@@ -173,8 +166,9 @@ function Main() {
 `),
         )
         .init();
+      let currentDialog: Dialog = dialog("parent");
       const entry = actionProgress(
-        runtime.enterArc(arc("initializer-chain", "Main"), dialog("parent")),
+        runtime.enterArc(arc("initializer-chain", "Main"), () => currentDialog),
       );
       expect(entry.transition?.entered).toEqual([
         node("initializer-chain", "Main.A"),
@@ -182,14 +176,16 @@ function Main() {
       expect(entry.transition?.position).toBe(
         node("initializer-chain", "Main.A"),
       );
+      currentDialog = dialog("a");
       const nested = actionProgress(
-        runtime.progress(entry, { move: "proceed" }, dialog("a")),
+        runtime.progress(entry, { move: "proceed" }),
       );
       expect(nested.transition?.entered).toEqual([
         node("initializer-chain", "Main.A.B"),
       ]);
+      currentDialog = dialog("b");
       const work = actionProgress(
-        runtime.progress(nested, { move: "proceed" }, dialog("b")),
+        runtime.progress(nested, { move: "proceed" }),
       );
       expect(work.instructions[0]?.text).toEqual([
         { kind: "text", value: "use " },
@@ -218,20 +214,18 @@ function Main() {
 `),
           )
           .init();
+        let currentDialog: Dialog = dialog(parent);
         const entry = actionProgress(
           runtime.enterArc(
             arc("initializer-validation", "Main"),
-            dialog(parent),
+            () => currentDialog,
           ),
         );
         expect(entry.transition?.position).toBe(
           node("initializer-validation", "Main.Child"),
         );
-        const next = runtime.progress(
-          entry,
-          { move: "proceed" },
-          dialog(child),
-        );
+        currentDialog = dialog(child);
+        const next = runtime.progress(entry, { move: "proceed" });
         if (outcome === "poisoned") {
           expect(next.canProgress).toBe(false);
           expect(next.issues[0]?.reasonCode).toBe("invalid-artifact-path");
@@ -248,7 +242,7 @@ function Main() {
   describe("trans.shapes", () => {
     it("yields an exclusive entry transition carrying the position's host params", () => {
       const { runtime, seeded } = guardedChildRuntime();
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const brief = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
 
       expect(brief.transition).toBeDefined();
       expect(brief.transition?.entered).toEqual([
@@ -290,26 +284,25 @@ function Main() {
       const seeded = runtime.newTraversal(arc("transition-exit-arc", "Main"));
       seeded.phase = "entered";
 
-      const entry = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const entry = actionProgress(
+        runtime.start([seeded], () => currentDialog),
+      );
       expect(entry.transition?.entered).toEqual([
         node("transition-exit-arc", "Main.Child"),
       ]);
       const judging = actionProgress(
-        runtime.progress(entry, { move: "proceed" }, EMPTY_DIALOG),
+        runtime.progress(entry, { move: "proceed" }),
       );
       expect(judging.judgments).toHaveLength(1);
 
       // The judgment resolves false, the child covers, and its exit yields before
       // Main's dialog-gated branch evaluates.
       const exit = actionProgress(
-        runtime.progress(
-          judging,
-          {
-            move: "proceed",
-            judgments: { [judging.judgments[0]!.id]: false },
-          },
-          EMPTY_DIALOG,
-        ),
+        runtime.progress(judging, {
+          move: "proceed",
+          judgments: { [judging.judgments[0]!.id]: false },
+        }),
       );
       expect(exit.transition?.exited).toEqual([
         node("transition-exit-arc", "Main.Child"),
@@ -319,16 +312,11 @@ function Main() {
       );
 
       // Main's branch condition evaluates against the acknowledging dialog.
-      const after = actionProgress(
-        runtime.progress(
-          exit,
-          { move: "proceed" },
-          {
-            cursor: { user: 1, self: 0 },
-            lastTurns: [{ role: "user", message: "later please" }],
-          },
-        ),
-      );
+      currentDialog = {
+        cursor: { user: 1, self: 0 },
+        lastTurns: [{ role: "user", message: "later please" }],
+      };
+      const after = actionProgress(runtime.progress(exit, { move: "proceed" }));
       expect(after.instructions.map((item) => item.text)).toEqual([
         "after later",
       ]);
@@ -355,7 +343,7 @@ function Main() {
       const seeded = runtime.newTraversal(arc("transition-chain-arc", "Main"));
       seeded.phase = "entered";
 
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const brief = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(brief.transition?.entered).toEqual([
         node("transition-chain-arc", "Main.A"),
         node("transition-chain-arc", "Main.A.B"),
@@ -396,30 +384,27 @@ function Main() {
       );
       seeded.phase = "entered";
 
-      const entry = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const entry = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(entry.transition?.entered).toEqual([
         node("transition-deflect-arc", "Main.C"),
         node("transition-deflect-arc", "Main.C.K"),
       ]);
-      const work = actionProgress(
-        runtime.progress(entry, { move: "proceed" }, EMPTY_DIALOG),
-      );
+      const work = actionProgress(runtime.progress(entry, { move: "proceed" }));
       expect(work.instructions.map((item) => item.text)).toEqual(["k work"]);
       expect(work.judgments).toHaveLength(1);
 
       // Deflection unwinds K and C without their own hooks; the coalesced exits
       // pause at Main, the first ancestor with a catch.
       const pendingDeflection = actionProgress(
-        runtime.progress(
-          work,
-          { move: "proceed", judgments: { [work.judgments[0]!.id]: true } },
-          EMPTY_DIALOG,
-        ),
+        runtime.progress(work, {
+          move: "proceed",
+          judgments: { [work.judgments[0]!.id]: true },
+        }),
       );
       expect(pendingDeflection.allowedMoves).toEqual(["deflect"]);
       expect(pendingDeflection.transition).toBeUndefined();
       const exit = actionProgress(
-        runtime.progress(pendingDeflection, { move: "deflect" }, EMPTY_DIALOG),
+        runtime.progress(pendingDeflection, { move: "deflect" }),
       );
       expect(exit.transition?.exited).toEqual([
         node("transition-deflect-arc", "Main.C.K"),
@@ -430,7 +415,7 @@ function Main() {
       );
 
       const caught = actionProgress(
-        runtime.progress(exit, { move: "proceed" }, EMPTY_DIALOG),
+        runtime.progress(exit, { move: "proceed" }),
       );
       expect(rootTraversal(caught).cells.caught).toBe(true);
     });
@@ -456,11 +441,12 @@ function Main() {
       const seeded = runtime.newTraversal(arc("transition-loop-arc", "Main"));
       seeded.phase = "entered";
 
-      const entry = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
-      expect(entry.transition?.entered).toHaveLength(1);
-      const work = actionProgress(
-        runtime.progress(entry, { move: "proceed" }, EMPTY_DIALOG),
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const entry = actionProgress(
+        runtime.start([seeded], () => currentDialog),
       );
+      expect(entry.transition?.entered).toHaveLength(1);
+      const work = actionProgress(runtime.progress(entry, { move: "proceed" }));
       expect(work.instructions.map((item) => item.text)).toEqual([
         "child step",
       ]);
@@ -468,26 +454,22 @@ function Main() {
       // The covered iteration's exit yields before resolveWhen evaluates; the
       // acknowledging dialog is what the hook sees.
       const exit = actionProgress(
-        runtime.progress(
-          work,
-          { move: "proceed", instructions: appliedInstructions(work) },
-          EMPTY_DIALOG,
-        ),
+        runtime.progress(work, {
+          move: "proceed",
+          instructions: appliedInstructions(work),
+        }),
       );
       expect(exit.transition?.exited).toHaveLength(1);
       expect(exit.transition?.position).toBe(
         node("transition-loop-arc", "Main"),
       );
 
+      currentDialog = {
+        cursor: { user: 1, self: 0 },
+        lastTurns: [{ role: "user", message: "please stop" }],
+      };
       const resolved = actionProgress(
-        runtime.progress(
-          exit,
-          { move: "proceed" },
-          {
-            cursor: { user: 1, self: 0 },
-            lastTurns: [{ role: "user", message: "please stop" }],
-          },
-        ),
+        runtime.progress(exit, { move: "proceed" }),
       );
       expect(resolved.instructions.map((item) => item.text)).toEqual([
         "after loop",
@@ -519,13 +501,11 @@ function Main() {
       );
       seeded.phase = "entered";
 
-      const entry = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const entry = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(entry.transition).toBeDefined();
       expect(entry.hostCalls).toEqual([]);
 
-      const work = actionProgress(
-        runtime.progress(entry, { move: "proceed" }, EMPTY_DIALOG),
-      );
+      const work = actionProgress(runtime.progress(entry, { move: "proceed" }));
       expect(work.instructions.map((item) => item.text)).toEqual([
         "child work",
       ]);
@@ -533,21 +513,19 @@ function Main() {
       // The child's declared effects surface only after its work resolves, on a
       // transition-free brief, and hold the frontier until applied.
       const effects = actionProgress(
-        runtime.progress(
-          work,
-          { move: "proceed", instructions: appliedInstructions(work) },
-          EMPTY_DIALOG,
-        ),
+        runtime.progress(work, {
+          move: "proceed",
+          instructions: appliedInstructions(work),
+        }),
       );
       expect(effects.transition).toBeUndefined();
       expect(effects.hostCalls).toHaveLength(1);
 
       const exit = actionProgress(
-        runtime.progress(
-          effects,
-          { move: "proceed", hostCalls: resolvedHostCalls(effects) },
-          EMPTY_DIALOG,
-        ),
+        runtime.progress(effects, {
+          move: "proceed",
+          hostCalls: resolvedHostCalls(effects),
+        }),
       );
       expect(exit.transition?.exited).toEqual([
         node("transition-effects-arc", "Main.Child"),
@@ -573,23 +551,19 @@ function Main() {
       const seeded = runtime.newTraversal(arc("rewalk-no-latch-arc", "Main"));
       seeded.phase = "entered";
 
-      const first = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const first = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(first.transition).toBeUndefined();
       expect(first.observations).toHaveLength(1);
 
       // The resolved observation re-walks the body and fires the gated branch;
       // the re-walk is not a position change, so no transition rides the brief.
       const second = actionProgress(
-        runtime.progress(
-          first,
-          {
-            move: "proceed",
-            observations: {
-              [first.observations[0]!.id]: { status: "resolved", value: true },
-            },
+        runtime.progress(first, {
+          move: "proceed",
+          observations: {
+            [first.observations[0]!.id]: { status: "resolved", value: true },
           },
-          EMPTY_DIALOG,
-        ),
+        }),
       );
       expect(second.transition).toBeUndefined();
       expect(second.instructions.map((item) => item.text)).toEqual(["go"]);
@@ -627,10 +601,14 @@ function Main() {
   describe("trans.persistence", () => {
     it("re-carries the transition when a report is rejected", () => {
       const { runtime, seeded } = guardedChildRuntime();
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const brief = actionProgress(
+        runtime.start([seeded], () => currentDialog),
+      );
 
+      currentDialog = GO_DIALOG;
       const rebriefed = actionProgress(
-        runtime.progress(brief, { move: "deflect" }, GO_DIALOG),
+        runtime.progress(brief, { move: "deflect" }),
       );
       expect(rebriefed.transition).toEqual(brief.transition);
       expect(

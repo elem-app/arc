@@ -1107,7 +1107,7 @@ function Main() {
       );
       seeded.phase = "entered";
 
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const brief = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
 
       // The effective consumer does not inherit: the position's params are the
       // child's own (none), not the parent's.

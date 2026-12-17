@@ -168,12 +168,14 @@ function Main() {
       expect(brief.instructions.map((item) => item.text)).toEqual(["sprint"]);
     });
 
-    it("routes on a regex test against Dialog.lastTurns(n) text", () => {
+    it("routes on a regex test against a message from Dialog.lastTurns(n)", () => {
       const document = parse(`
 "arc";
 
 function Main() {
-  if (/guitar/i.test(Dialog.lastTurns(2))) {
+  let turns = Array(Struct({ role: Enum(["self", "user"]), message: Str() }));
+  turns.$set(Dialog.lastTurns(2));
+  if (/guitar/i.test(turns[0].message)) {
     $instruct(\`talk gear\`);
   } else {
     $instruct(\`change topic\`);
@@ -579,8 +581,10 @@ function Main() {
       const first = actionProgress(
         settleTransitions(
           runtime,
-          runtime.enterArc(arc("unreached-branch-arc", "Main"), EMPTY_DIALOG),
-          EMPTY_DIALOG,
+          runtime.enterArc(
+            arc("unreached-branch-arc", "Main"),
+            () => EMPTY_DIALOG,
+          ),
         ),
       );
       expect(first.instructions.map((item) => item.text)).toEqual(["once"]);

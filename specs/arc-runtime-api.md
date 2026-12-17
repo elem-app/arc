@@ -20,21 +20,21 @@ After the action graph resolves, the node's `this.effects` finalization graph ru
 
 A host first constructs a `Runtime` and registers its documents (see [Registration](#registration)). A typical host turn then runs:
 
-1. Build Dialog from session history.
+1. Prepare a synchronous `projectDialog` over a snapshot of session history. Refresh that snapshot as needed between runtime calls.
 
 2. Trigger stage:
-   1. `startTrigger(traversals, dialog)` → trigger brief.
+   1. `startTrigger(traversals, projectDialog)` → trigger brief.
    1. Persist `brief.traversals`.
    1. While `brief.matched` is not set:
       1. Resolve judgments/observations/hostCalls and optional `preferredMatch`.
-      1. `progressTrigger(brief, report, latestDialog)` → new trigger brief.
+      1. `progressTrigger(brief, report)` → new trigger brief.
       1. Persist `brief.traversals`.
    1. Once `brief.matched` is set, proceed to action stage.
 
 3. Action stage (if an arc is active):
-   1. `start(traversals, dialog)` → `ActionBrief | TerminalBrief`.
+   1. `start(traversals, projectDialog)` → `ActionBrief | TerminalBrief`.
    1. Persist `brief.traversals`.
-   1. While `brief.canProgress`, inspect its instructions, pending work, and `allowedMoves`; choose when to hand control back; resolve available items; and call `progress(brief, { move, instructions, judgments, observations, hostCalls }, latestDialog)`. Unresolved or unreported work re-surfaces on later `ActionBrief`s under the same ids. When `brief.deflection` is present, prepare the handoff and report only `{ move: "deflect" }`. On other frontiers, report `move: "poison"` if the host cannot accept the frontier contract or fails a resolution fatally. Persist each returned `brief.traversals`.
+   1. While `brief.canProgress`, inspect its instructions, pending work, and `allowedMoves`; choose when to hand control back; resolve available items; and call `progress(brief, { move, instructions, judgments, observations, hostCalls })`. Unresolved or unreported work re-surfaces on later `ActionBrief`s under the same ids. When `brief.deflection` is present, prepare the handoff and report only `{ move: "deflect" }`. On other frontiers, report `move: "poison"` if the host cannot accept the frontier contract or fails a resolution fatally. Persist each returned `brief.traversals`.
    1. When `canProgress` is false, settle from `brief.root`, `brief.outcome`, `brief.returns`, and `brief.issues`.
 
 ## Registration
@@ -194,7 +194,7 @@ Briefs also carry information the host may use at its discretion — traversal s
 
 The report only needs to address the pending work items and the chosen move.
 
-Briefs and reports are ephemeral — they are valid only for the runtime call that produced them.
+An issued trigger or action brief remains usable on the runtime that created it, even after that runtime issues a successor. Each call advances from the supplied brief’s state.
 
 ### Brief Rules
 
@@ -421,15 +421,15 @@ type DeflectionContext = {
 };
 ```
 
-The host persists the returned traversals and prepares the handoff before reporting `{ move: "deflect" }` with the dialog for the current position. Catch handling, effects, propagation, and deflection-driven abandonment begin after acknowledgement.
+The host persists the returned traversals and prepares the handoff before reporting `{ move: "deflect" }`. Catch handling, effects, propagation, and deflection-driven abandonment begin after acknowledgement.
 
-Guard completion, accepted instruction application and settled lap evidence, and enclosing invoke/map ownership survive reconstruction. `start(savedTraversals, dialog)` re-yields the same request without reevaluating its cause. An outstanding transition is acknowledged first, with the deflection request still pending afterward. Propagation and resumed catches create no new request; a new policy deflection after a caught restart does.
+Guard completion, accepted instruction application and settled lap evidence, and enclosing invoke/map ownership survive reconstruction. `start(savedTraversals, projectDialog)` re-yields the same request without reevaluating its cause. An outstanding transition is acknowledged first, with the deflection request still pending afterward. Propagation and resumed catches create no new request; a new policy deflection after a caught restart does.
 
-Accepted deflection is an execution boundary. A subsequent authored failure in catch, effects, or a restarted body returns a poisoned result based on the acknowledged state, preserving acceptance. Rejected reports leave the request pending. Repeating the same immutable brief and report remains deterministic; hosts suppress duplicate external records for repeated progression.
+Accepted deflection is an execution boundary. A subsequent authored failure in catch, effects, or a restarted body returns a poisoned result based on the acknowledged state, preserving acceptance. Rejected reports leave the request pending. Repeating the same immutable brief and report with unchanged projected inputs remains deterministic; hosts suppress duplicate external records for repeated progression.
 
 ### Transitions
 
-Every authored evaluation runs against the dialog the host supplied, and a host may project different parts of an arc against different views. A **transition** is how the runtime tells the host the walk's position changed, so the host can supply the dialog for the new position before evaluation continues there. The runtime does not decide which view a position gets: it names the position, hands over that node's `hostParams`, and evaluates against whatever comes back.
+A **transition** reports a stretch of node entries and exits. The host can persist the checkpoint and refresh history before evaluation continues at `position`. That node’s authored `hostParams` are included for convenience. Instructions and observations can change the effective parameters within a node without producing a transition.
 
 ```typescript
 type NodeTransition = {
@@ -444,13 +444,13 @@ type NodeTransition = {
 };
 ```
 
-One transition describes one stretch of position changes with no intervening authored evaluation. A guarded child or a branch condition between hops forces a per-hop transition — that evaluation is precisely what needs the new view — while guard-less enter chains and uncaught deflections through hookless, effect-less ancestors coalesce into one multi-element transition.
+One transition describes one stretch of position changes with no intervening authored evaluation. A guarded child or a branch condition between hops forces a separate transition. Guard-less enter chains and uncaught deflections through hookless, effect-less ancestors coalesce into one multi-element transition. A genuine entry into an empty child can report both its entry and its exit with the caller as `position`.
 
-A transition brief is **exclusive**: it carries no judgments, observations, host calls, or instructions. Any work that could ride along would have been produced under the old view, so it surfaces only after acknowledgment, posed under the fresh projection — which may also change what is posed. The resulting invariant is that reports are **view-pure**: a work report answers work under the current view (same view, possibly newer content), and a transition proceed changes the view and answers nothing.
+A transition brief is **exclusive**. All work arrays are empty and `allowedMoves` is `["poison", "proceed"]`. The host can refresh history before acknowledging with `{ move: "proceed" }`. Arc then evaluates the continuation, which may read multiple dialog scopes. A host unable to continue can poison the frontier.
 
-`allowedMoves` for a transition brief is `["poison", "proceed"]`. The host may rely on exclusivity without checking: when `transition` is present the work arrays are empty, and the report is the bare move — no judgment, observation, host-call, or instruction entries, since there is nothing they could answer, and the runtime applies no itemized results when acknowledging a transition. The proceed's significance is the dialog argument that accompanies it, which the host projects for `position` — the runtime interprets no host params, so `hostParams` hands the host whatever its own projection rule reads. A host that cannot produce the projection fails the same way it fails a host call: it poisons the frontier rather than letting the walk continue on a wrong view. An unacknowledged transition persists with the traversal set and re-yields after a restart, and a rejected report re-carries it.
+An unacknowledged transition persists with the traversal set and reappears after a restart or rejected report. A pending deflection requires its own acknowledgement after the transition.
 
-Transitions surface only during the action stage; trigger probing evaluates against the single projection of the activating inbound and never announces position changes.
+Transitions surface only during the action stage. Trigger probing projects each candidate independently.
 
 ### Work Items
 
@@ -671,8 +671,8 @@ type InstructionBrief = {
   /**
    * Host-interpreted metadata from `this.hostParams`, with
    * `$instruct(..., { hostParams })` merged over it when both values are objects.
-   * Semantic work used to evaluate that instruction's postcheck receives this
-   * same merged metadata.
+   * A postcheck inherits these parameters. Each nested observation can
+   * supply its own override.
    */
   hostParams: PayloadValue;
   /**
@@ -722,7 +722,9 @@ Each `$instruct`, and each `$instructLoop` iteration, is one lap collecting two 
 
 #### Role
 
-`Dialog` is the canonical script-visible conversation for the semantic context the host is using to resolve the current frontier. Which view a position is projected for is the host's decision; the runtime evaluates against what it is given, and transition briefs announce position changes so the host can change the projection before evaluation continues. Whatever rule the host applies, a supplied `Dialog` must describe one conversation as one participant sees it — a reviewer-scoped conversation, say — not a writer-scoped conversation under a reviewer's `view`, and not a raw multi-agent event log.
+The host uses its own conversation context to carry out semantic work. It projects that context into a `Dialog` so Arc scripts can refer to the same conversation.
+
+How `hostParams` determines the projection is the host's decision. Whatever rule the host applies, a supplied `Dialog` must describe one conversation as one participant sees it — a reviewer-scoped conversation, say — not a writer-scoped conversation under a reviewer's `view`, and not a raw multi-agent event log.
 
 The runtime uses `Dialog` to resolve script-visible conversation references. `Dialog.lastTurns(n)` reads from the supplied `lastTurns`, `Dialog.lastUserMessage` is derived from the most recent `user` turn in that same list, and `Dialog.cursor` exposes the current scoped turn coordinate.
 
@@ -730,9 +732,11 @@ Arc scripts can store a cursor in `Dialog.Cursor()` cells and compare cursors wi
 
 #### Data
 
-The host passes a scoped `Dialog` on each runtime call:
+The host supplies a synchronous projector to `startTrigger` or `start`. Each call to `projectDialog` returns a scoped `Dialog`.
 
 ```typescript
+type ProjectDialog = (hostParams: PayloadValue) => Dialog;
+
 type Dialog = {
   lastTurns: DialogTurn[];
   cursor: DialogCursor;
@@ -757,9 +761,29 @@ type DialogCursor = {
 
 `cursor.user` and `cursor.self` are opaque numeric coordinates for the scoped visible dialog. Their absolute values have no portable meaning. The runtime accepts only non-negative JavaScript safe integer coordinates.
 
-`Dialog.view` names the projection this dialog was taken from. The runtime treats it as an opaque identity token and only compares views for equality, so the host chooses both the token and the rule that maps positions to it. What the runtime relies on is that the same projection always carries the same token — for the life of the run and across restarts, since stored cursors keep their stamp. For its default projection the host omits `view`: absence is the canonical spelling of the default view, not a distinct state. When the runtime reads `Dialog.cursor`, it stamps the resulting cursor with the dialog's `view`, and the stamp travels with stored cursor cells through persistence.
+`Dialog.view` is the host’s opaque identity for the projected conversation. Omission identifies the default view. The same projection must retain its identity across advances and restarts, including when unrelated parameters change. Distinct conversations need distinct identities even when their coordinates happen to match. On a `Dialog.cursor` read Arc stamps the cursor with the projected view. Stored cursor cells retain that stamp through persistence.
 
-Holding the view fixed while the walk stands at one position, and changing it only across an acknowledged transition, is what keeps cursors meaningful. The runtime does not check this. A host that reprojects mid-position is not detected, and where the node reads no cursor there is no effect at all; the consequences surface only through cursors, as a `cross-view-comparison` poison when a cursor stored before the change is compared after it, or a `cursor-moved-backwards` poison when the new projection's coordinate is behind the stored one. A host whose view is a function of position never encounters either.
+Comparing cursors from different views poisons the traversal with `cross-view-comparison`. Comparing a live cursor that has moved behind a stored cursor in its own view produces `cursor-moved-backwards`.
+
+Each trigger or action chain retains its startup projector. `progressTrigger` and `progress` take only the brief and report. The host decides when to refresh the history behind the projector.
+
+Arc supplies the effective `hostParams` whenever a new evaluation needs conversation data. Each node starts with its own parameters, or `undefined`. An instruction scopes its text, guidance and hooks. An observation scopes its target, question, metadata and guidance, including when nested in an instruction hook. Each override shallowly merges two objects or replaces the enclosing value. Omission inherits the enclosing scope. Returning from a nested action restores that scope immediately.
+
+The host decides how these parameters select a conversation. Use the same rule for each work item’s effective `hostParams`. An instruction and its postcheck observation may use different projections in the same brief. A return to the enclosing scope can happen within the call, so the projector must handle scopes that the host has yet to see on a brief.
+
+Keep history fixed within one runtime call. Treat the parameters as read-only and return deterministic results on repeated requests. Existing pinned reads and captured work keep their original values. The projector stays out of persisted traversal state. Reconstruction with `start` binds the supplied projector to the new chain. If projection throws, Arc poisons the evaluating trigger candidate or returns a poisoned terminal result for the active action root.
+
+For example, a single-conversation host can advance an action as follows.
+
+```typescript
+let dialog = await readDialog();
+const brief = runtime.start(traversals, () => dialog);
+if (brief.canProgress) {
+  const report = await handle(brief);
+  dialog = await readDialog();
+  const next = runtime.progress(brief, report);
+}
+```
 
 #### Invariants
 
@@ -774,21 +798,21 @@ If the host windows `lastTurns`, it must still compute `cursor` from the full sc
 
 ### Trigger Stage
 
-**`startTrigger(traversals, dialog, { arcRefs? })`** → `TriggerBrief`
+**`startTrigger(traversals, projectDialog, { arcRefs? })`** → `TriggerBrief`
 
-Evaluates every registered arc's trigger against the dialog and supplied traversal state. When `arcRefs` is supplied, evaluates only those registered roots and rejects unknown refs. The scope is retained by later `progressTrigger()` calls for that brief. Returns a `TriggerBrief` that either identifies a matched arc or asks the host for more trigger-stage data. The brief also includes the updated traversal state and `deps`, the ArcRef compatibility set for that state. Hosts that persist and later resume the returned traversal set must provide compatible definitions for every ArcRef in `deps`; they may load other arcs as well.
+Evaluates every registered arc's trigger using that root’s effective parameters and supplied traversal state. When `arcRefs` is supplied, evaluates only those registered roots and rejects unknown refs. The scope is retained by later `progressTrigger()` calls for that brief. Returns a `TriggerBrief` that either identifies a matched arc or asks the host for more trigger-stage data. The brief also includes the updated traversal state and `deps`, the ArcRef compatibility set for that state. Hosts that persist and later resume the returned traversal set must provide compatible definitions for every ArcRef in `deps`; they may load other arcs as well.
 
 For a fresh trigger probe with no persisted state, call:
 
 ```typescript
-runtime.startTrigger(runtime.newTraversalSet(), dialog);
+runtime.startTrigger(runtime.newTraversalSet(), () => dialog);
 ```
 
-**`progressTrigger(brief, report, dialog)`** → `TriggerBrief`
+**`progressTrigger(brief, report)`** → `TriggerBrief`
 
 Accepts a trigger report and returns the next trigger brief.
 
-`dialog` is the current conversation snapshot at the time the host hands control back to Arc. It may be newer than the dialog that produced `brief`.
+New reads use the projector bound by `startTrigger`. Each candidate retains its own pinned evaluations across the consultation.
 
 Arc selection: (1) resume each candidate's trigger consultation with the accepted report data — answered work stays pinned per candidate across the brief chain, candidates whose consultation already reached a terminal outcome keep it without re-running, and a `preferredMatch` sent on an earlier chain report is retained; (2) if the requested `preferredMatch` is currently matchable, select it immediately and forego all other pending trigger work; (3) otherwise, if any candidate consultation still has unresolved work, return another trigger brief containing both the current `matchableArcs` and that pending work; (4) otherwise, if the requested `preferredMatch` has settled unmatched, reject that selection with `trigger-match-not-matchable` without applying implicit auto-selection or ambiguity handling; (5) otherwise, if exactly one arc is matchable, auto-select it; (6) otherwise return the settled unmatched or ambiguous brief. A fresh `startTrigger(...)` starts new consultations for every candidate; consultation state does not survive a process restart.
 
@@ -802,19 +826,15 @@ After all candidate consultations settle, when multiple arcs are matchable and n
 
 ### Action Stage
 
-**`start(traversals, dialog)`** → `ActionBrief | TerminalBrief`
+**`start(traversals, projectDialog)`** → `ActionBrief | TerminalBrief`
 
-Begins or reconstructs runtime work for an existing action traversal. There must be exactly one root traversal in the `"entered"` phase. Pending work continues within its existing entry; an interrupted root has its node state cleared before continuation. In a trigger-driven run, use the traversal set in the latest `TriggerBrief` once `matched` is set. An in-progress direct Arc entry is resumed on a fresh runtime by adding compatible documents, calling `init()`, and then calling `start(savedTraversals, dialog)`; `enterArc` is not called again.
+Begins or reconstructs runtime work for an existing action traversal. There must be exactly one root traversal in the `"entered"` phase. Pending work continues within its existing entry; an interrupted root has its node state cleared before continuation. In a trigger-driven run, use the traversal set in the latest `TriggerBrief` once `matched` is set.
 
-**`enterArc(arc, dialog, options?)`** → `ActionBrief | TerminalBrief`
+**`progress(brief, report)`** → `ActionBrief | TerminalBrief`
 
-Freshly enters one registered Arc without evaluating its trigger or creating traversals for other Arcs. The entered traversal has `enterCount: 1`, and the runtime executes the Arc's action graph until it yields an `ActionBrief` or stops with a `TerminalBrief`. `options.args` supplies its `args.*` channels by value: supplied keys must be declared and each value must satisfy its `ChannelSpec`; unknown keys and incompatible values throw as caller errors before action execution. Accepted values are deep-cloned and canonicalized, omitted declared args remain unset, and local initializers run after args installation and before the body.
+Accepts the exact `ActionBrief` object returned by this runtime and an action report, then returns the next `ActionBrief` frontier or a `TerminalBrief`. Only an `ActionBrief` is accepted by `progress`.
 
-**`progress(brief, report, dialog)`** → `ActionBrief | TerminalBrief`
-
-Accepts the exact current `ActionBrief` object returned by this runtime and an action report, then returns the next `ActionBrief` frontier or a `TerminalBrief`. Only an `ActionBrief` is accepted by `progress`.
-
-`dialog` is the current conversation snapshot at the time the host hands control back to Arc. It may be newer than the dialog that produced `brief`, and it must be projected for the current position — a transition brief announces when that position changes.
+`progress` uses the `projectDialog` supplied at `start`. The host can update the dialog history visible to that projector before calling `progress`.
 
 `progress(...)` cadence is host-driven. It is not required to map one-to-one to conversation message cadence. A host may call `progress(...)` whenever it finishes part or all of the work specified in a brief, regardless of after how many rounds of conversation with the user.
 
@@ -823,6 +843,12 @@ When the report is accepted and execution continues normally, `progress(...)` re
 When the current action progression ends, the action-stage call returns `TerminalBrief` with its explicit `root` and `outcome`. Covered roots expose cloned committed root returns according to the rules above. Deflection, poison, and interruption expose no returns. When `report.move` is `"poison"`, or when authored execution fails during advancement, the terminal outcome is `"poisoned"` and `issues` carries the structured failure.
 
 When report validation fails, `progress(...)` returns an `ActionBrief` with `issues`. For issues with `kind: "invalid-report"`, the runtime rejects the report as a whole, applies no changes, and re-yields the same frontier. This includes unlisted moves and fields disallowed by the selected move or frontier. For issues with `kind: "invalid-item"`, the runtime applies the valid subset of reported results and re-yields only the rejected work items.
+
+### Direct Arc Entry
+
+**`enterArc(arc, projectDialog, options?)`** → `ActionBrief | TerminalBrief`
+
+Freshly enters one registered Arc without evaluating its trigger or creating traversals for other Arcs. The entered traversal has `enterCount: 1`, and the runtime executes the Arc's action graph until it yields an `ActionBrief` or stops with a `TerminalBrief`. `options.args` supplies its `args.*` channels by value: supplied keys must be declared and each value must satisfy its `ChannelSpec`; unknown keys and incompatible values throw as caller errors before action execution. Accepted values are deep-cloned and canonicalized, omitted declared args remain unset, and local initializers run after args installation and before the body.
 
 ### References
 

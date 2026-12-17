@@ -128,7 +128,7 @@ function Main(args = { input: Array(Artifact()) }) {
     }`);
     const runtime = new Runtime().add("indexed-artifact", document).init();
     const brief = actionProgress(
-      runtime.enterArc(arc("indexed-artifact", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(arc("indexed-artifact", "Main"), () => EMPTY_DIALOG),
     );
     const item = brief.observations[0]!;
     expect(item).toMatchObject({
@@ -310,7 +310,7 @@ function Main() {
     const brief = actionProgress(
       runtime.enterArc(
         arc("artifact-array-indexed-interpolation", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     expect(rootTraversal(brief).cells.path).toBe("one.md");
@@ -354,10 +354,13 @@ function Main(
     const terminalBrief = actionTerminal(
       settleTransitions(
         runtime,
-        runtime.enterArc(arc("artifact-array-channels", "Main"), EMPTY_DIALOG, {
-          args: { input: supplied },
-        }),
-        EMPTY_DIALOG,
+        runtime.enterArc(
+          arc("artifact-array-channels", "Main"),
+          () => EMPTY_DIALOG,
+          {
+            args: { input: supplied },
+          },
+        ),
       ),
     );
     (supplied[0] as { $path: string }).$path = "mutated.md";
@@ -369,9 +372,13 @@ function Main(
       createArtifactValue("input.md"),
     ]);
     expect(() =>
-      runtime.enterArc(arc("artifact-array-channels", "Main"), EMPTY_DIALOG, {
-        args: { input: [{ $path: "/invalid.md" }] },
-      }),
+      runtime.enterArc(
+        arc("artifact-array-channels", "Main"),
+        () => EMPTY_DIALOG,
+        {
+          args: { input: [{ $path: "/invalid.md" }] },
+        },
+      ),
     ).toThrow(/\$\[0\]/);
   });
 
@@ -514,18 +521,16 @@ function Main() {
       arc("artifact-array-map-json", "Main"),
     );
     traversal.phase = "entered";
-    const first = actionProgress(runtime.start([traversal], EMPTY_DIALOG));
+    const first = actionProgress(
+      runtime.start([traversal], () => EMPTY_DIALOG),
+    );
     const second = actionProgress(
-      runtime.progress(
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: true },
-          },
+      runtime.progress(first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: true },
         },
-        EMPTY_DIALOG,
-      ),
+      }),
     );
     const restored = JSON.parse(
       JSON.stringify(second.traversals),
@@ -533,7 +538,7 @@ function Main() {
     const fresh = new Runtime()
       .add("artifact-array-map-json", parse(source))
       .init();
-    const revived = actionProgress(fresh.start(restored, EMPTY_DIALOG));
+    const revived = actionProgress(fresh.start(restored, () => EMPTY_DIALOG));
     const done = progressTerminal(fresh, revived, {
       move: "proceed",
       observations: {
@@ -562,7 +567,7 @@ function Main() {
     const first = actionProgress(
       runtime.enterArc(
         arc("artifact-array-invalid-restoration", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const restored = JSON.parse(
@@ -573,7 +578,7 @@ function Main() {
     )!;
     root.cells.values = [{ $path: "/invalid.md" }];
 
-    expect(() => runtime.start(restored, EMPTY_DIALOG)).toThrow(
+    expect(() => runtime.start(restored, () => EMPTY_DIALOG)).toThrow(
       /Invalid persisted traversal state.*\$\[0\]/,
     );
   });
@@ -602,7 +607,7 @@ function Main() {
     const argumentBrief = actionProgress(
       argumentRuntime.enterArc(
         arc("artifact-array-host-argument", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     expect(argumentBrief.hostCalls[0]?.arguments).toEqual([
@@ -625,7 +630,7 @@ function Main(args = { input: Array(Artifact()) }) {
     const channelBrief = actionProgress(
       channelRuntime.enterArc(
         arc("artifact-array-host-channel-argument", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
         { args: { input: [createArtifactValue("channel.md")] } },
       ),
     );
@@ -649,7 +654,7 @@ function Main() {
     const inlineBrief = actionProgress(
       inlineRuntime.enterArc(
         arc("artifact-array-host-inline-argument", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     expect(inlineBrief.hostCalls[0]?.arguments).toEqual([
@@ -673,7 +678,7 @@ function Main() {
     const resultCall = actionProgress(
       resultRuntime.enterArc(
         arc("artifact-array-host-result", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const resultBrief = progressBrief(resultRuntime, resultCall, {
@@ -710,7 +715,7 @@ function Main() {
     const invalidCall = actionProgress(
       invalidRuntime.enterArc(
         arc("artifact-array-host-result-invalid", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const retried = progressBrief(invalidRuntime, invalidCall, {
@@ -751,7 +756,10 @@ function Main() {
       .add("artifact-array-pin-replay", parse(source))
       .init();
     const call = actionProgress(
-      runtime.enterArc(arc("artifact-array-pin-replay", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(
+        arc("artifact-array-pin-replay", "Main"),
+        () => EMPTY_DIALOG,
+      ),
     );
     const blocked = progressBrief(runtime, call, {
       move: "proceed",
@@ -770,7 +778,7 @@ function Main() {
     const fresh = new Runtime({ hostModules: modules })
       .add("artifact-array-pin-replay", parse(source))
       .init();
-    const replayed = actionProgress(fresh.start(restored, EMPTY_DIALOG));
+    const replayed = actionProgress(fresh.start(restored, () => EMPTY_DIALOG));
     expect(replayed.hostCalls).toHaveLength(0);
     expect(replayed.instructions[0]?.text).toEqual([
       { kind: "text", value: "Use " },
@@ -795,7 +803,7 @@ it.each(["whole", "group"])(
   }`);
     const runtime = new Runtime().add("artifact-ask", document).init();
     const brief = actionProgress(
-      runtime.enterArc(arc("artifact-ask", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(arc("artifact-ask", "Main"), () => EMPTY_DIALOG),
     );
     const id = brief.observations[0]!.id;
     const report = (

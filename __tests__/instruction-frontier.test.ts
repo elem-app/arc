@@ -66,7 +66,10 @@ function Main() { ${mainBody} }
   return runtime.init();
 }
 
-function start(runtime: Runtime, dialog: Dialog = EMPTY_DIALOG): ActionBrief {
+function start(
+  runtime: Runtime,
+  dialog: Dialog | (() => Dialog) = EMPTY_DIALOG,
+): ActionBrief {
   const traversal = runtime.newTraversal(arc("instruction-frontier", "Main"));
   traversal.phase = "entered";
   return startRun(runtime, [traversal], dialog);
@@ -167,24 +170,22 @@ describe("instruction frontier", () => {
       cursor: { user: 2, self: 0 },
       lastTurns: [{ role: "user", message: "after" }],
     };
-    const first = start(runtime, before);
+    let currentDialog: Dialog = before;
+    const first = start(runtime, () => currentDialog);
     expectOnlyInstruction(first);
-    const retry = progressBrief(runtime, first, { move: "proceed" }, before);
+    const retry = progressBrief(runtime, first, { move: "proceed" });
     expectOnlyInstruction(retry);
-    const next = progressBrief(
-      runtime,
-      retry,
-      { move: "proceed", instructions: appliedInstructions(retry) },
-      after,
-    );
+    currentDialog = after;
+    const next = progressBrief(runtime, retry, {
+      move: "proceed",
+      instructions: appliedInstructions(retry),
+    });
     expect(next.instructions.map((item) => item.text)).toEqual(["new dialog"]);
     expect(
-      progressTerminal(
-        runtime,
-        next,
-        { move: "proceed", instructions: appliedInstructions(next) },
-        after,
-      ).outcome,
+      progressTerminal(runtime, next, {
+        move: "proceed",
+        instructions: appliedInstructions(next),
+      }).outcome,
     ).toBe("covered");
   });
 

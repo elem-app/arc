@@ -184,7 +184,7 @@ describe("omittable host parameters", () => {
     operation.parameters.push({ type: "number" });
     runtime.add(SOURCE, document('Host.$call(["red"]);')).init();
     expect(
-      actionProgress(runtime.enterArc(REF, EMPTY_DIALOG)).hostCalls[0]
+      actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG)).hostCalls[0]
         ?.arguments,
     ).toEqual([["red"]]);
   });
@@ -217,8 +217,8 @@ describe("omittable host parameters", () => {
           if (count >= required && count <= total) {
             const runtime = runtimeFor(declaration, body);
             expect(
-              actionProgress(runtime.enterArc(REF, EMPTY_DIALOG)).hostCalls[0]
-                ?.arguments,
+              actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG))
+                .hostCalls[0]?.arguments,
             ).toEqual(args);
           } else {
             try {
@@ -283,7 +283,7 @@ describe("omittable host parameters", () => {
     ];
     for (const { spec, body, code, path } of cases) {
       const runtime = runtimeFor(spec, body);
-      const terminal = runtime.enterArc(REF, EMPTY_DIALOG);
+      const terminal = runtime.enterArc(REF, () => EMPTY_DIALOG);
       expect(terminal.canProgress).toBe(false);
       expect(terminal.issues).toContainEqual(
         expect.objectContaining({ reasonCode: code }),
@@ -306,18 +306,14 @@ describe("omittable host parameters", () => {
         `this.effects = () => { Host.$call(${argumentSource}); };`,
       ]) {
         const runtime = runtimeFor(declaration, body);
-        const brief = actionProgress(runtime.enterArc(REF, EMPTY_DIALOG));
+        const brief = actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG));
         expect(brief.hostCalls[0]?.arguments).toEqual(expected);
-        const done = runtime.progress(
-          brief,
-          {
-            move: "proceed",
-            hostCalls: {
-              [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
-            },
+        const done = runtime.progress(brief, {
+          move: "proceed",
+          hostCalls: {
+            [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
           },
-          EMPTY_DIALOG,
-        );
+        });
         expect(done.issues).toEqual([]);
         expect(done.canProgress).toBe(false);
       }
@@ -325,17 +321,13 @@ describe("omittable host parameters", () => {
         declaration,
         `this.trigger = () => Host.call(${argumentSource});`,
       );
-      const trigger = runtime.startTrigger([], EMPTY_DIALOG);
+      const trigger = runtime.startTrigger([], () => EMPTY_DIALOG);
       expect(trigger.hostCalls[0]?.arguments).toEqual(expected);
-      const done = runtime.progressTrigger(
-        trigger,
-        {
-          hostCalls: {
-            [trigger.hostCalls[0]!.id]: { status: "resolved", value: true },
-          },
+      const done = runtime.progressTrigger(trigger, {
+        hostCalls: {
+          [trigger.hostCalls[0]!.id]: { status: "resolved", value: true },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(done.hostCalls).toEqual([]);
       expect(done.issues).toEqual([]);
     }
@@ -354,9 +346,9 @@ describe("omittable host parameters", () => {
         `this.effects = () => { Host.$call(${args}); };`,
       ]) {
         const runtime = runtimeFor(declaration, body);
-        const first = actionProgress(runtime.enterArc(REF, EMPTY_DIALOG));
+        const first = actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG));
         const retry = actionProgress(
-          runtime.progress(first, { move: "proceed" }, EMPTY_DIALOG),
+          runtime.progress(first, { move: "proceed" }),
         );
         expect(retry.hostCalls).toEqual(first.hostCalls);
         const restored = JSON.parse(
@@ -365,14 +357,10 @@ describe("omittable host parameters", () => {
         const restarted = runtimeFor(declaration, body);
         const replay = startRun(restarted, restored, EMPTY_DIALOG);
         expect(replay.hostCalls).toEqual(first.hostCalls);
-        const done = restarted.progress(
-          replay,
-          {
-            move: "proceed",
-            hostCalls: { [replay.hostCalls[0]!.id]: { status: "resolved" } },
-          },
-          EMPTY_DIALOG,
-        );
+        const done = restarted.progress(replay, {
+          move: "proceed",
+          hostCalls: { [replay.hostCalls[0]!.id]: { status: "resolved" } },
+        });
         expect(done.canProgress).toBe(false);
         expect(done.issues).toEqual([]);
       }
@@ -388,7 +376,7 @@ describe("omittable host parameters", () => {
       'this.effects = () => { Host.$call("x"); };',
     ]) {
       const runtime = runtimeFor(declaration, body);
-      const first = actionProgress(runtime.enterArc(REF, EMPTY_DIALOG));
+      const first = actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG));
       for (const args of [[], ["x", 10], [42], ["x", 10, 20]]) {
         const restored = JSON.parse(
           JSON.stringify(first.traversals),
@@ -401,7 +389,7 @@ describe("omittable host parameters", () => {
     }
     const body = 'Host.$call("x", 10);';
     const runtime = runtimeFor(declaration, body);
-    const first = actionProgress(runtime.enterArc(REF, EMPTY_DIALOG));
+    const first = actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG));
     for (const args of [["x"], ["x", "wrong"]]) {
       const restored = JSON.parse(
         JSON.stringify(first.traversals),

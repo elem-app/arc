@@ -221,7 +221,7 @@ function Main() {
         entry,
         traversal,
         [traversal],
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
         "apply",
         "action",
       );
@@ -516,29 +516,20 @@ function Main() {
       };
 
       const triggerBrief = startTrigger(runtime, dialog);
-      const triggerOutcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          preferredMatch: arc("metal-arc", "Metal"),
-          judgments: {
-            [triggerBrief.judgments[0]!.id]: true,
-          },
+      const triggerOutcome = runtime.progressTrigger(triggerBrief, {
+        preferredMatch: arc("metal-arc", "Metal"),
+        judgments: {
+          [triggerBrief.judgments[0]!.id]: true,
         },
-        dialog,
-      );
+      });
 
       const brief = startRun(runtime, triggerOutcome.traversals, dialog);
-      const afterAsk = progressBrief(
-        runtime,
-        brief,
-        {
-          move: "proceed",
-          observations: {
-            [brief.observations[0]!.id]: { status: "needs-user" },
-          },
+      const afterAsk = progressBrief(runtime, brief, {
+        move: "proceed",
+        observations: {
+          [brief.observations[0]!.id]: { status: "needs-user" },
         },
-        dialog,
-      );
+      });
 
       expect(afterAsk.canProgress).toBe(true);
       expect(afterAsk.active).toEqual(node("metal-arc", "Metal.Surface"));
@@ -1455,7 +1446,7 @@ function Main() {
       const terminal = actionTerminal(
         runtime.enterArc(
           arc("artifact-dynamic-construction", "Main"),
-          EMPTY_DIALOG,
+          () => EMPTY_DIALOG,
         ),
       );
       const cells = rootTraversal(terminal).cells;
@@ -1856,15 +1847,11 @@ function Main() {
       const first = startTrigger(runtime, EMPTY_DIALOG);
       expect(first.hostCalls).toHaveLength(1);
 
-      const unmatched = runtime.progressTrigger(
-        first,
-        {
-          hostCalls: {
-            [first.hostCalls[0]!.id]: { status: "resolved", value: false },
-          },
+      const unmatched = runtime.progressTrigger(first, {
+        hostCalls: {
+          [first.hostCalls[0]!.id]: { status: "resolved", value: false },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(unmatched.matched).toBeUndefined();
 
       const later = startTrigger(runtime, EMPTY_DIALOG, unmatched.traversals);
@@ -1896,7 +1883,7 @@ function Main() {
       const brief = actionProgress(
         runtime.enterArc(
           arc("artifact-host-argument-contexts", "Main"),
-          EMPTY_DIALOG,
+          () => EMPTY_DIALOG,
         ),
       );
       expect(brief.hostCalls[0]?.arguments).toEqual([
@@ -1984,9 +1971,9 @@ function Main() {
       ["a duplicate cell", "$observe({ name, name })", /more than once/],
       ["an empty group", "$observe({})", /at least one cell/],
       [
-        "a second argument",
+        "a question on a group",
         "$observe({ name }, `q`)",
-        /takes only the cell group/,
+        /options must be an object literal/,
       ],
     ])("rejects %s", (_case, call, message) => {
       expect(() =>
@@ -2726,7 +2713,10 @@ it.each(["invoke", "map"] as const)(
     ${body}
   }`;
     const create = () => new Runtime().add("ask-owner", parse(source)).init();
-    const first = create().enterArc(arc("ask-owner", "Main"), EMPTY_DIALOG);
+    const first = create().enterArc(
+      arc("ask-owner", "Main"),
+      () => EMPTY_DIALOG,
+    );
     if (!first.canProgress) throw new Error("Expected an observation");
     const fresh = create();
     const pending = startRun(
@@ -2782,7 +2772,7 @@ it("distinguishes declared unset channels from unresolved keys in a write-diff s
     entry,
     traversal,
     [traversal],
-    EMPTY_DIALOG,
+    () => EMPTY_DIALOG,
     "apply",
     "action",
   );
@@ -2828,7 +2818,7 @@ it("cell.cursor rejects a non-cursor at the runtime cell-write boundary", () => 
     entry,
     traversal,
     [traversal],
-    EMPTY_DIALOG,
+    () => EMPTY_DIALOG,
     "apply",
     "action",
   );

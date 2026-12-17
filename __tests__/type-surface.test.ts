@@ -32,10 +32,10 @@ it("interruption.types exports hook state move and retained-root output contract
   const move: ActionMove = "interrupt";
   const runtime = new Runtime().add("interrupt", document).init();
   const dialog: Dialog = { cursor: { user: 0, self: 0 }, lastTurns: [] };
-  const brief = runtime.enterArc("arc:interrupt:Main", dialog);
+  const brief = runtime.enterArc("arc:interrupt:Main", () => dialog);
   if (!brief.canProgress) throw new Error("Expected work");
   const interruption: ActionInterruption = { id: "network" };
-  const output = runtime.progress(brief, { move, interruption }, dialog);
+  const output = runtime.progress(brief, { move, interruption });
   if (output.canProgress || output.outcome !== "interrupted")
     throw new Error("Expected interruption");
   expectTypeOf<

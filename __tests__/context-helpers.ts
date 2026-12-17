@@ -90,7 +90,6 @@ export function runtimeFor(source: ReturnType<typeof programInContext>) {
 export function enter(runtime: Runtime) {
   return settleTransitions(
     runtime,
-    runtime.enterArc(arc(SOURCE, "Main"), EMPTY_DIALOG),
-    EMPTY_DIALOG,
+    runtime.enterArc(arc(SOURCE, "Main"), () => EMPTY_DIALOG),
   );
 }

@@ -32,7 +32,6 @@ function enterActionContext(runtime: Runtime, context: Context) {
       context === "catchDeflection"
         ? { move: "deflect" }
         : { move: "interrupt", interruption: { id: "evaluate" } },
-      EMPTY_DIALOG,
     );
   }
   return entered;
@@ -43,7 +42,7 @@ function completedSubject(
   result: ActionBrief | TerminalBrief,
   context: Context,
 ) {
-  let current = settleTransitions(runtime, result, EMPTY_DIALOG);
+  let current = settleTransitions(runtime, result);
   if (current.canProgress) {
     expect(current.instructions).toHaveLength(1);
     expect(current.judgments).toEqual([]);
@@ -84,7 +83,7 @@ describe("expressions at authored evaluation sites", () => {
         const trigger = startTrigger(runtime, EMPTY_DIALOG);
         expect(trigger.judgments).toEqual([]);
         expect(trigger.matched).toBe(arc(SOURCE, "Main"));
-        output = runtime.start(trigger.traversals, EMPTY_DIALOG);
+        output = runtime.start(trigger.traversals, () => EMPTY_DIALOG);
       } else {
         output = enterActionContext(runtime, context);
       }
@@ -118,17 +117,13 @@ it.each(CONTEXTS)(
         operation: "number",
         arguments: [7],
       });
-      const matched = runtime.progressTrigger(
-        pending,
-        {
-          hostCalls: {
-            [pending.hostCalls[0]!.id]: { status: "resolved", value: 9 },
-          },
+      const matched = runtime.progressTrigger(pending, {
+        hostCalls: {
+          [pending.hostCalls[0]!.id]: { status: "resolved", value: 9 },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(matched.matched).toBe(arc(SOURCE, "Main"));
-      result = runtime.start(matched.traversals, EMPTY_DIALOG);
+      result = runtime.start(matched.traversals, () => EMPTY_DIALOG);
     } else {
       const pending = actionProgress(enterActionContext(runtime, context));
       expect(pending.hostCalls).toHaveLength(1);
@@ -137,17 +132,13 @@ it.each(CONTEXTS)(
         operation: "number",
         arguments: [7],
       });
-      result = runtime.progress(
-        pending,
-        {
-          move: "proceed",
-          instructions: appliedInstructions(pending),
-          hostCalls: {
-            [pending.hostCalls[0]!.id]: { status: "resolved", value: 9 },
-          },
+      result = runtime.progress(pending, {
+        move: "proceed",
+        instructions: appliedInstructions(pending),
+        hostCalls: {
+          [pending.hostCalls[0]!.id]: { status: "resolved", value: 9 },
         },
-        EMPTY_DIALOG,
-      );
+      });
     }
     expect(completedSubject(runtime, result, context)?.cells.receipt).toBe(9);
   },
@@ -186,14 +177,10 @@ it.each([
         question: "Which value?",
       });
     }
-    const result = runtime.progress(
-      pending,
-      {
-        move: "proceed",
-        observations: { [id]: { status: "resolved", value: "answer" } },
-      },
-      EMPTY_DIALOG,
-    );
+    const result = runtime.progress(pending, {
+      move: "proceed",
+      observations: { [id]: { status: "resolved", value: "answer" } },
+    });
     expect(completedSubject(runtime, result, context)?.cells.receipt).toBe(
       "answer",
     );

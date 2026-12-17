@@ -4,6 +4,7 @@ import type {
   ActionBrief,
   ActionReport,
   ArcTraversalSet,
+  Dialog,
   Document,
   TerminalBrief,
 } from "../src/types/index.js";
@@ -28,8 +29,7 @@ function boot(body: string) {
   const brief = actionProgress(
     settleTransitions(
       runtime,
-      runtime.enterArc(arc(id, "Main"), EMPTY_DIALOG),
-      EMPTY_DIALOG,
+      runtime.enterArc(arc(id, "Main"), () => EMPTY_DIALOG),
     ),
   );
   return { runtime, brief, document };
@@ -39,11 +39,7 @@ function next(
   brief: ActionBrief,
   report: ActionReport,
 ): Output {
-  return settleTransitions(
-    runtime,
-    runtime.progress(brief, report, EMPTY_DIALOG),
-    EMPTY_DIALOG,
-  );
+  return settleTransitions(runtime, runtime.progress(brief, report));
 }
 function restore(document: Document, traversals: ArcTraversalSet) {
   const runtime = new Runtime().add(id, document).init();
@@ -51,8 +47,7 @@ function restore(document: Document, traversals: ArcTraversalSet) {
     runtime,
     output: settleTransitions(
       runtime,
-      runtime.start(JSON.parse(JSON.stringify(traversals)), EMPTY_DIALOG),
-      EMPTY_DIALOG,
+      runtime.start(JSON.parse(JSON.stringify(traversals)), () => EMPTY_DIALOG),
     ),
   };
 }
@@ -104,8 +99,7 @@ it.each([
     let brief = actionProgress(
       settleTransitions(
         runtime,
-        runtime.enterArc(arc(id, "Main"), EMPTY_DIALOG),
-        EMPTY_DIALOG,
+        runtime.enterArc(arc(id, "Main"), () => EMPTY_DIALOG),
       ),
     );
     brief = actionProgress(
@@ -394,14 +388,10 @@ describe("interruption", () => {
     }`);
     const before = rootTraversal(brief);
     const transition = actionProgress(
-      runtime.progress(
-        brief,
-        { move: "interrupt", interruption: { id: "test" } },
-        {
-          cursor: { user: 1, self: 0 },
-          lastTurns: [{ role: "user", message: "child" }],
-        },
-      ),
+      runtime.progress(brief, {
+        move: "interrupt",
+        interruption: { id: "test" },
+      }),
     );
     expect(transition.transition?.position).toBe(node(id, "Main"));
     expect(transition.judgments).toEqual([]);
@@ -415,22 +405,20 @@ describe("interruption", () => {
       ownedChild(before, "Main.Child")!.enteredBy,
     );
     const fresh = new Runtime().add(id, document).init();
+    let currentDialog: Dialog = EMPTY_DIALOG;
     const restoredGate = actionProgress(
       fresh.start(
         JSON.parse(JSON.stringify(transition.traversals)),
-        EMPTY_DIALOG,
+        () => currentDialog,
       ),
     );
     expect(restoredGate.transition).toEqual(transition.transition);
+    currentDialog = {
+      cursor: { user: 2, self: 0 },
+      lastTurns: [{ role: "user", message: "parent" }],
+    };
     const parent = actionProgress(
-      fresh.progress(
-        restoredGate,
-        { move: "proceed" },
-        {
-          cursor: { user: 2, self: 0 },
-          lastTurns: [{ role: "user", message: "parent" }],
-        },
-      ),
+      fresh.progress(restoredGate, { move: "proceed" }),
     );
     expect(parent.judgments).toHaveLength(1);
     expect(ownedChild(rootTraversal(parent), "Main.Child")?.state).toBe(
@@ -574,15 +562,13 @@ describe("interruption", () => {
       '"arc"; function Main() { $enter(Child); function Child() { $instruct(`child`); } }',
     );
     const other = new Runtime().add(id, document).init();
-    const gate = actionProgress(other.enterArc(arc(id, "Main"), EMPTY_DIALOG));
+    const gate = actionProgress(
+      other.enterArc(arc(id, "Main"), () => EMPTY_DIALOG),
+    );
     expect(gate.transition).toBeDefined();
     expect(gate.allowedMoves).not.toContain("interrupt");
     const rejected = actionProgress(
-      other.progress(
-        gate,
-        { move: "interrupt", interruption: { id: "test" } },
-        EMPTY_DIALOG,
-      ),
+      other.progress(gate, { move: "interrupt", interruption: { id: "test" } }),
     );
     expect(rejected.transition).toEqual(gate.transition);
     expect(rejected.traversals).toEqual(gate.traversals);
@@ -717,11 +703,10 @@ describe("interruption composition", () => {
     expect(second.instructions[0]?.text).toBe("work b");
     const before = rootTraversal(second);
     const transition = actionProgress(
-      runtime.progress(
-        second,
-        { move: "interrupt", interruption: { id: "network", reason: "lost" } },
-        EMPTY_DIALOG,
-      ),
+      runtime.progress(second, {
+        move: "interrupt",
+        interruption: { id: "network", reason: "lost" },
+      }),
     );
     expect(transition.transition?.position).toBe(node(id, "Main"));
     expect(rootTraversal(transition).frame).toEqual(before.frame);
@@ -729,7 +714,7 @@ describe("interruption composition", () => {
     const gate = actionProgress(
       fresh.start(
         JSON.parse(JSON.stringify(transition.traversals)),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     expect(gate.transition).toEqual(transition.transition);
@@ -903,11 +888,9 @@ describe("interruption composition", () => {
     );
     const runtime = new Runtime().add(id, document).init();
     const entry = actionProgress(
-      runtime.enterArc(arc(id, "Main"), EMPTY_DIALOG),
+      runtime.enterArc(arc(id, "Main"), () => EMPTY_DIALOG),
     );
-    const exit = actionProgress(
-      runtime.progress(entry, { move: "proceed" }, EMPTY_DIALOG),
-    );
+    const exit = actionProgress(runtime.progress(entry, { move: "proceed" }));
     expect(exit.transition?.exited).toEqual([node(id, "Main.Child")]);
     const skipped = ownedChild(rootTraversal(exit), "Main.Child")!;
     expect(skipped).toMatchObject({
@@ -915,9 +898,7 @@ describe("interruption composition", () => {
       enterCount: 1,
       guardCompleted: true,
     });
-    const after = actionProgress(
-      runtime.progress(exit, { move: "proceed" }, EMPTY_DIALOG),
-    );
+    const after = actionProgress(runtime.progress(exit, { move: "proceed" }));
     expect(after.instructions[0]?.text).toBe("parent");
     expect(ownedChild(rootTraversal(after), "Main.Child")).toEqual({
       ...skipped,
@@ -972,8 +953,7 @@ it("interruption.imported retains referenced entry channels guard and registrati
   let brief = actionProgress(
     settleTransitions(
       runtime,
-      runtime.enterArc(arc(id, "Main"), EMPTY_DIALOG),
-      EMPTY_DIALOG,
+      runtime.enterArc(arc(id, "Main"), () => EMPTY_DIALOG),
     ),
   );
   brief = actionProgress(
@@ -1002,8 +982,10 @@ it("interruption.imported retains referenced entry channels guard and registrati
   const work = actionProgress(
     settleTransitions(
       fresh,
-      fresh.start(JSON.parse(JSON.stringify(resumed.traversals)), EMPTY_DIALOG),
-      EMPTY_DIALOG,
+      fresh.start(
+        JSON.parse(JSON.stringify(resumed.traversals)),
+        () => EMPTY_DIALOG,
+      ),
     ),
   );
   const done = next(fresh, work, {
@@ -1323,16 +1305,14 @@ it.each(["owned", "imported"] as const)(
     const brief = actionProgress(
       settleTransitions(
         runtime,
-        runtime.enterArc(arc(id, "Main"), EMPTY_DIALOG),
-        EMPTY_DIALOG,
+        runtime.enterArc(arc(id, "Main"), () => EMPTY_DIALOG),
       ),
     );
     const transition = actionProgress(
-      runtime.progress(
-        brief,
-        { move: "interrupt", interruption: { id: "network", reason: "lost" } },
-        EMPTY_DIALOG,
-      ),
+      runtime.progress(brief, {
+        move: "interrupt",
+        interruption: { id: "network", reason: "lost" },
+      }),
     );
     expect(transition.transition?.position).toBe(node(id, "Main"));
     expect(rootTraversal(transition).control).toMatchObject({
@@ -1343,7 +1323,7 @@ it.each(["owned", "imported"] as const)(
     const gate = actionProgress(
       fresh.start(
         JSON.parse(JSON.stringify(transition.traversals)),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     expect(gate.transition).toEqual(transition.transition);

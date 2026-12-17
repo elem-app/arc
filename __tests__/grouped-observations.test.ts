@@ -69,27 +69,22 @@ describe("grouped observation contexts", () => {
         expect(pending.matched).toBeUndefined();
         expect(pending.observations).toHaveLength(1);
         const group = groupObservation(pending.observations[0]);
-        const matched = runtime.progressTrigger(
-          pending,
-          {
-            observations: {
-              [group.id]: {
-                fields: {
-                  name: { status: "resolved", value: "Ada" },
-                  age: { status: "resolved", value: 37 },
-                },
+        const matched = runtime.progressTrigger(pending, {
+          observations: {
+            [group.id]: {
+              fields: {
+                name: { status: "resolved", value: "Ada" },
+                age: { status: "resolved", value: 37 },
               },
             },
           },
-          EMPTY_DIALOG,
-        );
+        });
         expect(matched.issues).toEqual([]);
         expect(matched.matched).toBe(arc(SOURCE, "Main"));
         expect(matched.observations).toEqual([]);
         result = settleTransitions(
           runtime,
-          runtime.start(matched.traversals, EMPTY_DIALOG),
-          EMPTY_DIALOG,
+          runtime.start(matched.traversals, () => EMPTY_DIALOG),
         );
       } else {
         let pending = actionProgress(enter(runtime));
@@ -121,23 +116,18 @@ describe("grouped observation contexts", () => {
         ]);
         result = settleTransitions(
           runtime,
-          runtime.progress(
-            pending,
-            {
-              move: "proceed",
-              instructions: appliedInstructions(pending),
-              observations: {
-                [group.id]: {
-                  fields: {
-                    name: { status: "resolved", value: "Ada" },
-                    age: { status: "resolved", value: 37 },
-                  },
+          runtime.progress(pending, {
+            move: "proceed",
+            instructions: appliedInstructions(pending),
+            observations: {
+              [group.id]: {
+                fields: {
+                  name: { status: "resolved", value: "Ada" },
+                  age: { status: "resolved", value: 37 },
                 },
               },
             },
-            EMPTY_DIALOG,
-          ),
-          EMPTY_DIALOG,
+          }),
         );
       }
       if (result.canProgress) {

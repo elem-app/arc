@@ -65,6 +65,28 @@ function stripIds(value: unknown): void {
 }
 
 describe("Element ids", () => {
+  it("dialog.scope distinguishes observation overrides in instruction hook signatures", () => {
+    for (const target of ["a", "{a,b}"]) {
+      const signature = (params: string) => {
+        const node = parse(`"arc"; function Main() {
+          let a = Bool();
+          let b = Bool();
+          $instructLoop("Review", {resolveWhen: () => {
+            $observe(${target}, {hostParams: ${params}});
+            return a;
+          }});
+        }`).roots[0]!;
+        const action = node.statements[0];
+        if (action?.kind !== "instruction")
+          throw new Error("Expected instruction");
+        return instructionBatchSignature(node, action);
+      };
+      const audit = signature('{role:"auditor", tool:"read"}');
+      expect(audit).not.toBe(signature('{role:"writer", tool:"read"}'));
+      expect(audit).toBe(signature('{tool:"read", role:"auditor"}'));
+    }
+  });
+
   it("expr.satisfies owns cloned references and specs and includes them in hook signatures", () => {
     const expression = (receiver: string, spec: string) => {
       const document = parse(`"arc"; function Main() {

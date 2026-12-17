@@ -27,8 +27,7 @@ function boot(source: string) {
   const runtime = new Runtime().add(sourceId, document).init();
   const output = settleTransitions(
     runtime,
-    runtime.enterArc(arc(sourceId, "Main"), EMPTY_DIALOG),
-    EMPTY_DIALOG,
+    runtime.enterArc(arc(sourceId, "Main"), () => EMPTY_DIALOG),
   );
   return { runtime, document, output };
 }
@@ -37,11 +36,7 @@ function next(
   brief: ActionBrief,
   report: ActionReport,
 ): Output {
-  return settleTransitions(
-    runtime,
-    runtime.progress(brief, report, EMPTY_DIALOG),
-    EMPTY_DIALOG,
-  );
+  return settleTransitions(runtime, runtime.progress(brief, report));
 }
 function required(output: Output): ActionBrief {
   const brief = actionProgress(output);
@@ -108,7 +103,7 @@ describe("proto.deflection-acknowledgement", () => {
     });
     const fresh = new Runtime().add(sourceId, document).init();
     const restored = required(
-      fresh.start(json(pending.traversals), EMPTY_DIALOG),
+      fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
     );
     expect(restored).toEqual(pending);
     const done = next(fresh, restored, { move: "deflect" });
@@ -180,7 +175,7 @@ describe("proto.deflection-acknowledgement", () => {
       );
       const fresh = new Runtime().add(sourceId, document).init();
       const restored = required(
-        fresh.start(json(pending.traversals), EMPTY_DIALOG),
+        fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
       );
       const after = next(fresh, restored, { move: "deflect" });
       if (applied)
@@ -217,7 +212,7 @@ describe("proto.deflection-acknowledgement", () => {
     );
     const fresh = new Runtime().add(sourceId, document).init();
     const restored = required(
-      fresh.start(json(pending.traversals), EMPTY_DIALOG),
+      fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
     );
     expect(next(fresh, restored, { move: "deflect" })).toMatchObject({
       outcome: "covered",
@@ -256,7 +251,7 @@ describe("proto.deflection-acknowledgement", () => {
       ).toBe(true);
       const fresh = new Runtime().add(sourceId, document).init();
       const restored = required(
-        fresh.start(json(pending.traversals), EMPTY_DIALOG),
+        fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
       );
       const catching = actionProgress(
         next(fresh, restored, { move: "deflect" }),
@@ -272,7 +267,7 @@ describe("proto.deflection-acknowledgement", () => {
       expect(rootTraversal(catching).cells.items).toEqual(["a", "b"]);
       const resumed = new Runtime().add(sourceId, document).init();
       const catchAgain = actionProgress(
-        resumed.start(json(catching.traversals), EMPTY_DIALOG),
+        resumed.start(json(catching.traversals), () => EMPTY_DIALOG),
       );
       expect(catchAgain.deflection).toBeUndefined();
       expect(catchAgain.allowedMoves).not.toEqual(["deflect"]);
@@ -297,13 +292,11 @@ describe("proto.deflection-acknowledgement", () => {
     const saved = json(pending.traversals);
     saved[0]!.pendingTransition = { entered: [pending.active], exited: [] };
     const fresh = new Runtime().add(sourceId, document).init();
-    const transition = actionProgress(fresh.start(saved, EMPTY_DIALOG));
+    const transition = actionProgress(fresh.start(saved, () => EMPTY_DIALOG));
     expect(transition.deflection).toBeUndefined();
     expect(transition.transition?.position).toBe(pending.active);
     expect(transition.allowedMoves).toEqual(["poison", "proceed"]);
-    const requested = required(
-      fresh.progress(transition, { move: "proceed" }, EMPTY_DIALOG),
-    );
+    const requested = required(fresh.progress(transition, { move: "proceed" }));
     expect(rootTraversal(requested).cells).toMatchObject({
       guards: 1,
       catches: 0,
@@ -326,11 +319,7 @@ describe("proto.deflection-acknowledgement", () => {
           `"arc"; function Main() { ${origin === "root" ? script : `$enter(Child); function Child() { ${script} }`} }`,
         );
         const pending = requestInstruction(runtime, output);
-        const poisoned = runtime.progress(
-          pending,
-          { move: "deflect" },
-          EMPTY_DIALOG,
-        );
+        const poisoned = runtime.progress(pending, { move: "deflect" });
         expect(poisoned).toMatchObject({
           canProgress: false,
           outcome: "poisoned",
@@ -348,9 +337,9 @@ describe("proto.deflection-acknowledgement", () => {
             reason: "deflected",
             phase: "catch",
           });
-        expect(
-          runtime.progress(pending, { move: "deflect" }, EMPTY_DIALOG),
-        ).toEqual(poisoned);
+        expect(runtime.progress(pending, { move: "deflect" })).toEqual(
+          poisoned,
+        );
       }
     },
   );
@@ -402,7 +391,7 @@ describe("proto.deflection-acknowledgement", () => {
       };
       const runtime = create();
       const entry = actionProgress(
-        runtime.enterArc(arc(sourceId, "Main"), EMPTY_DIALOG),
+        runtime.enterArc(arc(sourceId, "Main"), () => EMPTY_DIALOG),
       );
       expect(entry.transition).toBeDefined();
       const pending = required(next(runtime, entry, { move: "proceed" }));
@@ -422,7 +411,7 @@ describe("proto.deflection-acknowledgement", () => {
       expect(origin?.enteredBy?.callerRef).toBe(node(sourceId, "Main"));
       const fresh = create();
       const restored = required(
-        fresh.start(json(pending.traversals), EMPTY_DIALOG),
+        fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
       );
       expect(restored.active).toBe(pending.active);
       const catching = actionProgress(
@@ -432,14 +421,10 @@ describe("proto.deflection-acknowledgement", () => {
         "child catch",
       );
       const exit = actionProgress(
-        fresh.progress(
-          catching,
-          {
-            move: "proceed",
-            judgments: { [catching.judgments[0]!.id]: false },
-          },
-          EMPTY_DIALOG,
-        ),
+        fresh.progress(catching, {
+          move: "proceed",
+          judgments: { [catching.judgments[0]!.id]: false },
+        }),
       );
       expect(exit.transition?.exited).toEqual([pending.active]);
       expect(exit.transition?.position).toBe(node(sourceId, "Main"));
@@ -494,7 +479,7 @@ describe("proto.deflection-acknowledgement", () => {
       ).toContainEqual({ kind: "host-call", status: "resolved" });
       const fresh = new Runtime().add(sourceId, document).init();
       const restored = required(
-        fresh.start(json(pending.traversals), EMPTY_DIALOG),
+        fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
       );
       expect(next(fresh, restored, { move: "deflect" })).toMatchObject({
         outcome: "deflected",
@@ -525,20 +510,16 @@ describe("proto.deflection-acknowledgement", () => {
     expect(catchCall.hostCalls[0]!.operation).toBe("ready");
     const fresh = new Runtime().add(sourceId, document).init();
     const restored = actionProgress(
-      fresh.start(json(catchCall.traversals), EMPTY_DIALOG),
+      fresh.start(json(catchCall.traversals), () => EMPTY_DIALOG),
     );
     expect(restored.hostCalls).toEqual(catchCall.hostCalls);
     const exit = actionProgress(
-      fresh.progress(
-        restored,
-        {
-          move: "proceed",
-          hostCalls: {
-            [restored.hostCalls[0]!.id]: { status: "resolved", value: false },
-          },
+      fresh.progress(restored, {
+        move: "proceed",
+        hostCalls: {
+          [restored.hostCalls[0]!.id]: { status: "resolved", value: false },
         },
-        EMPTY_DIALOG,
-      ),
+      }),
     );
     expect(exit.transition?.exited).toEqual([
       node(sourceId, "Main.Branch.Leaf"),
@@ -587,7 +568,7 @@ describe("proto.deflection-acknowledgement", () => {
     expect(rootTraversal(pending).cells.results).toBeUndefined();
     const fresh = new Runtime().add(sourceId, document).init();
     const restored = required(
-      fresh.start(json(pending.traversals), EMPTY_DIALOG),
+      fresh.start(json(pending.traversals), () => EMPTY_DIALOG),
     );
     const catching = actionProgress(next(fresh, restored, { move: "deflect" }));
     expect(rootTraversal(catching).cells.changed).toBe(2);

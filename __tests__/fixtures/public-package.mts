@@ -19,8 +19,9 @@ const dialog: RuntimeTypes.Dialog = {
   cursor: { user: 0, self: 0 },
   lastTurns: [],
 };
+const projectDialog: RuntimeTypes.ProjectDialog = () => dialog;
 const result: RuntimeTypes.ActionBrief | RuntimeTypes.TerminalBrief =
-  runtime.enterArc("arc:consumer:Main", dialog);
+  runtime.enterArc("arc:consumer:Main", projectDialog);
 const issues: RuntimeTypes.RuntimeIssue[] = result.issues;
 const state: Types.NodeState | undefined = result.traversals[0]?.state;
 const value: Types.CellValue = 1;
@@ -46,6 +47,7 @@ type Equal<A, B> =
     : false;
 type Assert<T extends true> = T;
 type SharedTypes = [
+  Assert<Equal<Types.ProjectDialog, RuntimeTypes.ProjectDialog>>,
   Assert<Equal<Types.ArrayValue, RuntimeTypes.ArrayValue>>,
   Assert<Equal<Types.PrimitiveArrayValue, RuntimeTypes.PrimitiveArrayValue>>,
   Assert<Equal<Types.StructValue, RuntimeTypes.StructValue>>,

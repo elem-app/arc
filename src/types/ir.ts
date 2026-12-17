@@ -572,6 +572,8 @@ export type ObserveAction = {
   kind: "observe";
   target: CellTarget;
   question?: SemanticString;
+  /** Overrides the enclosing scope for this observation. */
+  hostParams?: PayloadValue;
   loc?: SourceRange;
 };
 
@@ -581,6 +583,8 @@ export type ObserveOrAskAction = {
   kind: "observeOrAsk";
   target: CellTarget;
   question?: SemanticString;
+  /** Overrides the enclosing scope for this observation. */
+  hostParams?: PayloadValue;
   loc?: SourceRange;
 };
 
@@ -590,8 +594,7 @@ export type ObserveOrAskAction = {
  * `targets` are bound by same-name binding: the authored object literal
  * `{ a, b }` lists shorthand cell references, so each entry is its own cell
  * target `["a"]` / `["b"]`. Each cell is observed with its own `observing`
- * question; the grouped
- * form takes no override question. The host reports every field in one report
+ * question. The group has one shared host parameter scope. The host reports every field in one report
  * and the runtime writes them together (see `specs/arc-scripts.md`, Grouped
  * Observation).
  */
@@ -599,6 +602,8 @@ export type ObserveGroupAction = {
   id: ElementId;
   kind: "observeGroup";
   targets: CellTarget[];
+  /** Overrides the enclosing scope for this observation. */
+  hostParams?: PayloadValue;
   loc?: SourceRange;
 };
 
@@ -611,6 +616,8 @@ export type ObserveOrAskGroupAction = {
   id: ElementId;
   kind: "observeOrAskGroup";
   targets: CellTarget[];
+  /** Overrides the enclosing scope for this observation. */
+  hostParams?: PayloadValue;
   loc?: SourceRange;
 };
 

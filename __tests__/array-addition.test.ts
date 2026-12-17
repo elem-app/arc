@@ -33,7 +33,10 @@ describe("array addition", () => {
       records[0].ids[0].$set(8);
     `);
     const terminal = actionTerminal(
-      new Runtime().add(source, document).init().enterArc(main, EMPTY_DIALOG),
+      new Runtime()
+        .add(source, document)
+        .init()
+        .enterArc(main, () => EMPTY_DIALOG),
     );
     expect(rootTraversal(terminal).cells).toMatchObject({
       queue: [1, 2, 3, 2],
@@ -49,7 +52,10 @@ describe("array addition", () => {
     );
     expect(validate(JSON.parse(JSON.stringify(document)))).toEqual([]);
     const terminal = actionTerminal(
-      new Runtime().add(source, document).init().enterArc(main, EMPTY_DIALOG),
+      new Runtime()
+        .add(source, document)
+        .init()
+        .enterArc(main, () => EMPTY_DIALOG),
     );
     expect(rootTraversal(terminal).cells.out).toEqual([1, "x"]);
     for (const expr of [
@@ -115,7 +121,7 @@ describe("array addition", () => {
       function Main(args = { row: Struct({ ids: Array(Num()) }) }) {H.$send(args.row.ids + ${expr});}`);
     const rt = register(call("[2]"), receiver).init();
     const brief = actionProgress(
-      rt.enterArc(main, EMPTY_DIALOG, { args: { row: { ids: [1] } } }),
+      rt.enterArc(main, () => EMPTY_DIALOG, { args: { row: { ids: [1] } } }),
     );
     expect(brief.hostCalls[0]?.arguments).toEqual([[1, 2]]);
     expect(() => register(call('["x"]'), receiver)).toThrow(
@@ -135,7 +141,7 @@ describe("array addition", () => {
     for (const n of [1, 128]) {
       const xs = Array<string>(n).fill("x");
       const terminal = actionTerminal(
-        runtime.enterArc(main, EMPTY_DIALOG, {
+        runtime.enterArc(main, () => EMPTY_DIALOG, {
           args: { names: [], xs, files: [{ $path: "a.md" }] },
         }),
       );
@@ -163,7 +169,7 @@ describe("array addition", () => {
       const runtime = new Runtime().add(source, doc(expr)).init();
       for (const xs of [[], [3, 4], [3, "x"]]) {
         const terminal = actionTerminal(
-          runtime.enterArc(main, EMPTY_DIALOG, { args: { xs } }),
+          runtime.enterArc(main, () => EMPTY_DIALOG, { args: { xs } }),
         );
         if (xs.some((value) => typeof value === "string")) {
           expect(terminal.outcome).toBe("poisoned");
@@ -192,7 +198,10 @@ describe("array addition", () => {
       expect.objectContaining({ code: "comparison-never-equal" }),
     );
     const terminal = actionTerminal(
-      new Runtime().add(source, document).init().enterArc(main, EMPTY_DIALOG),
+      new Runtime()
+        .add(source, document)
+        .init()
+        .enterArc(main, () => EMPTY_DIALOG),
     );
     expect(rootTraversal(terminal).cells.equal).toBe(true);
   });
@@ -209,7 +218,9 @@ describe("array addition", () => {
       })
         .add(source, document)
         .init();
-    const pending = actionProgress(runtime().enterArc(main, EMPTY_DIALOG));
+    const pending = actionProgress(
+      runtime().enterArc(main, () => EMPTY_DIALOG),
+    );
     expect(rootTraversal(pending).cells.queue).toEqual([1, 2]);
     const snapshot: ArcTraversalSet = JSON.parse(
       JSON.stringify(pending.traversals),

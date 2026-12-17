@@ -581,6 +581,22 @@ export function resolveProducer(
     case "fmt":
       return resolvedFact(fmtRule.result);
     case "scope":
+      if (expression.name === "lastUserMessage")
+        return resolvedFact(stringOperandRule.result);
+      // Array of structs for Dialog.lastTurns()
+      return resolvedFact({
+        kind: "site",
+        spec: {
+          type: "array",
+          element: {
+            type: "struct",
+            fields: {
+              role: { type: "enum", values: ["self", "user"] },
+              message: { type: "string" },
+            },
+          },
+        },
+      });
     case "interruptionId":
     case "interruptionReason":
     case "pendingState":

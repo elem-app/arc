@@ -121,7 +121,7 @@ Arc uses arrow functions for hooks and authored resolution logic. An arrow may u
 | `this.catchInterruption` | arrow function | Interruption interception hook for pending node work. See [CatchInterruption](#thiscatchinterruption). |
 | `this.guard` | arrow function | Explicit state guard. See [Guard](#thisguard). |
 | `this.effects` | arrow function | Finalization actions, including observations and host calls. See [Effects](#thiseffects). |
-| `this.hostParams` | object literal | Host-interpreted metadata carried on semantic work from this node. See [Host Params](#host-params). |
+| `this.hostParams` | literal payload | Host-interpreted metadata for dialog projection and semantic work. See [Host Params](#host-params). |
 
 Each config may be assigned at most once in a node. A duplicate assignment is a parse error.
 
@@ -176,16 +176,16 @@ let report = Artifact(`reports/${reportName}.md`);
 
 | Cell type | Description | Params |
 | --- | --- | --- |
-| `Enum(values, config?)` | Ordered string enum. Comparisons use ordinal position. | `values: string[]` |
+| `Enum(values, config?)` | Ordered string enum. Comparisons use ordinal position. | `values` is an array of string literals. |
 | `Bool(config?)` | True/false flag. |  |
 | `Str(config?)` | Arbitrary plain string value. |  |
 | `Num(config?)` | IEEE-754 number. |  |
-| `RangedInt(min, max, config?)` | Authoring shorthand for an integer-observed `Num`. | `min: safe integer, max: safe integer` |
-| `Union(members, config?)` | One value admitted by ordered member specs. See [unions](#unions). | `members: at least two constructed scalar specs` |
+| `RangedInt(min, max, config?)` | Authoring shorthand for an integer-observed `Num`. | `min` and `max` are safe integers. |
+| `Union(members, config?)` | One value admitted by ordered member specs. See [unions](#unions). | `members` is an array of at least two constructed scalar specs. |
 | `Dialog.Cursor()` | Snapshot of a scoped dialog cursor. |  |
-| `Artifact(path?, config?)` | Nominal host artifact value, optionally initialized from a logical path. | `path?: string-valued expression` |
-| `Array(elementCell)` | Ordered list with a fixed scalar, union, struct, or artifact element spec. See [Arrays](#arrays). | `elementCell: constructed scalar declaration, Union(...), Struct(...), or Artifact(config?)` |
-| `Struct(fields, config?)` | Record of named observable fields. See [structs](#structs). | `fields: object literal of constructed observable cells` |
+| `Artifact(path?, config?)` | Nominal host artifact value, optionally initialized from a logical path. | `path` is an optional string-valued expression. |
+| `Array(elementCell)` | Ordered list with a fixed scalar, union, struct, or artifact element spec. See [Arrays](#arrays). | `elementCell` is a constructed scalar declaration, `Union(...)`, `Struct(...)`, or `Artifact(config?)`. |
+| `Struct(fields, config?)` | Record of named observable fields. See [structs](#structs). | `fields` is an object literal of constructed observable cells. |
 
 The optional `config` object supports `observing`, a string literal or template literal. `Num` additionally supports `observeAs`, which constrains values accepted from observation reports:
 
@@ -454,9 +454,9 @@ Some action forms are statement-only. Others can also appear inside expressions.
 
 Statement forms:
 
-- `$observe(target, question?)` — extraction from the host context.
-- `$observeOrAsk(target, question?)` — extraction with fallback to asking a participant of the run.
-- `$observe({ cellA, cellB })` and `$observeOrAsk({ cellA, cellB })` — grouped extraction of several cells as one action.
+- `$observe(target, question?, options?)` — extraction from the host context.
+- `$observeOrAsk(target, question?, options?)` — extraction with fallback to asking a participant of the run.
+- `$observe({ cellA, cellB }, options?)` and `$observeOrAsk({ cellA, cellB }, options?)` — grouped extraction of several cells as one action.
 - `target.$set(value)` — typed direct-cell or existing-array-element write.
 - `cell.$unset()` — clear a cell's inner value.
 - `$instruct(text, { deflectWhen?, hostParams? })` — one-shot instruction.
@@ -469,31 +469,40 @@ Statement forms:
 
 Expression-capable forms:
 
-- ``judge(`semantic question`)`` — semantic boolean check against conversation context. Returns `boolean`.
-- `fmt(value, config?)` — converts a value into an ordinary string. Returns `string`.
+- ``judge(`semantic question`)`` — returns a boolean answer to a question about the conversation.
+- `fmt(value, config?)` — converts a value into an ordinary string.
 - Host calls through imported `host:*` modules — yields a host-provided value. See [Host Modules](#host-modules).
 
 `$observe()`, `target.$set(...)`, and `cell.$unset()` can also appear in hooks. Hooks can use expression-capable forms in their expressions. `this.catchDeflection` and `this.catchInterruption` hooks also allow `$observeOrAsk(...)`.
 
 #### Host Params
 
-`this.hostParams` is optional host-interpreted node metadata for semantic work emitted by that node. Arc carries it on every judgment, observation, host-call, and instruction brief produced from the node.
-
-```js
-function Review() {
-  this.hostParams = {
-    role: "reviewer",
-    mode: "foreground",
-  };
-
-  $observe(verdict);
-  $instruct(`Review the current answer.`);
-}
-```
+`this.hostParams` sets the node's base parameters for dialog reads and semantic work. Each entered node starts with its own declaration, or no parameters if omitted. The host decides how the effective parameters select a conversation and handle each work item.
 
 The value may be any scalar literal or an array or object of scalar literals with non-computed keys. Numeric entries use direct unsigned literal syntax; signed numeric expressions are not part of the `hostParams` grammar. Template literals are also not valid inside `hostParams`.
 
-Arc never interprets these keys. Which ones are meaningful, and what they select — the agent that carries out the node's work, the dialog view the node evaluates under — belongs to the host the arc is deployed on; write them as that host documents them. Host params do not inherit: each node declares its own or supplies none.
+Instructions and observations inherit their enclosing parameters unless they supply `hostParams`. When both values are objects, Arc shallowly merges their fields with the inner fields taking precedence. Otherwise the inner value replaces the outer value. The enclosing scope resumes as soon as the action returns.
+
+Every `Dialog` read uses the effective `hostParams` of the current scope. This applies when interpolating instruction text, observation questions and standing guidance, and when evaluating instruction hooks, observation targets and metadata.
+
+```js
+function Main() {
+  this.hostParams = { workerRole: "writer", workspace: "draft" };
+  let approved = Bool();
+  $instructLoop(`Review ${Dialog.lastUserMessage}`, {
+    hostParams: { workerRole: "reviewer" },
+    resolveWhen: () => {
+      $observe(approved, `Audit ${Dialog.lastUserMessage}`, {
+        hostParams: { workerRole: "auditor" },
+      });
+      return approved && judge(`Ready to publish ${Dialog.lastUserMessage}?`);
+    },
+  });
+  $instruct(`Publish ${Dialog.lastUserMessage}`);
+}
+```
+
+On a host that projects dialogs by `workerRole`, the review and judgment read the reviewer's conversation, the audit reads the auditor's, and publication reads the writer's. All three retain `workspace: "draft"`. The answer still writes `Main`'s `approved` cell.
 
 #### Observations
 
@@ -506,8 +515,12 @@ let depth = RangedInt(1, 5, { observing: `how deep ${user} wants to go` });
 $observe(topic);
 $observe(topic, `which topic ${user} raised most recently`);
 $observeOrAsk(depth);
+$observe(topic, { hostParams: { workerRole: "reviewer" } });
 $observe({ topic, depth });
+$observeOrAsk({ topic, depth }, { hostParams: { workerRole: "writer" } });
 ```
+
+The optional final object accepts only `hostParams`. Place it after the target or explicit question. All fields in a group share one scope.
 
 A target is an observable cell or a position inside one: an array element such as `items[i]`, a struct field such as `request.destination`, or an element field such as `people[0].name`. A position inside a cell requires that cell to be set. `args`, `returns`, and `span` are not observation targets.
 
@@ -515,7 +528,7 @@ A target is an observable cell or a position inside one: an array element such a
 
 The question the host answers comes from the first of these that exists:
 
-1. The second argument of the call.
+1. An explicit string or template question supplied as the second argument.
 2. The target's declared `observing`.
 3. The default text `observe <target>`, such as `observe request.destination`.
 
@@ -568,7 +581,7 @@ $instruct(`Mention this once.`, {
 });
 ```
 
-The instruction text may be a string literal or template literal. Template instruction text may interpolate semantic mentions such as `user`, `self`, and artifacts, plus value expressions such as cells, comparisons, and ternary conditionals.
+The instruction's `hostParams` apply to its text, standing guidance and hooks. The instruction text may be a string literal or template literal. Template instruction text may interpolate semantic mentions such as `user`, `self`, and artifacts, plus value expressions such as cells, comparisons, and ternary conditionals.
 
 `resolveWhen` and `deflectWhen` define authored instruction semantics:
 
@@ -593,8 +606,6 @@ Execution semantics:
 6. While `deflectWhen` remains unresolved, the instruction stays pending and retains any application or `resolveWhen` result already received.
 
 Only the semantic checks currently reachable from `deflectWhen` / `resolveWhen` are asked at any one time.
-
-An instruction may carry an optional `hostParams` that will be merged over (or override) node-level `this.hostParams` when both values are plain objects (or when either is a scalar or an array). Semantic work emitted while evaluating that instruction's `deflectWhen` or `resolveWhen` uses the same merged host params. See node-level [`hostParams`](#host-params) for its semantics and constraints.
 
 #### Control Flow
 
@@ -1140,8 +1151,9 @@ An entry may remain unresolved or reach a callee node state.
 - For `$enterLoop(...)`, the runtime evaluates `resolveWhen` in the caller context after a covered or skipped iteration. Covered iterations may stage `returns` candidates to the enclosing loop action, but caller cells are updated only if the whole `$enterLoop(...)` action later resolves normally. If the callee becomes `DEFLECTED`, is `INTERRUPTED`, or remains unresolved, the action remains unresolved.
 - If `$enterLoop(...)`'s `resolveWhen` returns `false`, the runtime repeats the same target-entry operation. Every iteration follows the ordinary `$enter(...)` target rules: a covered canonical target stays covered, `forgetful(Target)` starts another entry after completion, and `newcopy(Target)` replaces a completed copy. Loop repetition alone resets neither the target's state nor its execution progress or entry count.
 - A covered canonical target with a `resolveWhen` that keeps returning `false` loops indefinitely. Repetition does not create a host suspension or force the target to run again.
-
-If an event propagates through every caller and escapes the root, an uncaught deflection leaves the root deflected and suspended; an uncaught interruption returns control to the host with pending work retained for later continuation.
+- A `DEFLECTED` callee has completed its current entry and becomes terminal, but the caller's `$enter` remains unresolved. If the caller catches the deflection and reaches `$enter(newcopy(Child))` again, it creates a fresh copy.
+- An `INTERRUPTED` callee has not finished its current entry, and the caller's `$enter` remains unresolved. If the caller catches the interruption and reaches `$enter(newcopy(Child))` again, the same copy resumes where it left off.
+- If an event propagates through every caller and escapes the root, an uncaught deflection leaves the root deflected and suspended; an uncaught interruption returns control to the host with pending work retained for later continuation.
 
 #### Args and Returns
 
@@ -1232,9 +1244,9 @@ Channels expose values and operations supplied by an execution context. A node d
 | --- | --- | --- |
 | `Dialog.user` | semantic reference | The human interlocutor. |
 | `Dialog.self` | semantic reference | The AI companion. |
-| `Dialog.lastUserMessage` | `string` | The most recent user message. |
-| `Dialog.lastTurns(n)` | `{ role: "self" \| "user"; message: string }[]` | The last `n` turns of conversation. `n` must be a direct non-negative safe-integer literal. |
-| `Dialog.cursor` | `Dialog.Cursor` | The current scoped dialog cursor. |
+| `Dialog.lastUserMessage` | `Str()` | The most recent user message. |
+| `Dialog.lastTurns(n)` | `Array(Struct({ role: Enum(["self", "user"]), message: Str() }))` | The last `n` visible turns in chronological order, or all visible turns if fewer are available. A count of zero returns `[]`. `n` must be a direct non-negative safe-integer literal. |
+| `Dialog.cursor` | `Dialog.Cursor()` | The current scoped dialog cursor. |
 
 `user` and `self` are shorthands for `Dialog.user` and `Dialog.self`. Both forms are semantic references: they are available in semantic template interpolation and are not ordinary value expressions.
 
@@ -1242,15 +1254,15 @@ Channels expose values and operations supplied by an execution context. A node d
 
 | Method | Type | Description |
 | --- | --- | --- |
-| `cursor.userTurnsSince(other)` | `number` | Signed visible user turns, `cursor` minus `other`. |
-| `cursor.selfTurnsSince(other)` | `number` | Signed visible self turns, `cursor` minus `other`. |
-| `cursor.totalTurnsSince(other)` | `number` | Signed visible user-plus-self turns, `cursor` minus `other`. |
+| `cursor.userTurnsSince(other)` | `Num()` | Signed visible user turns, `cursor` minus `other`. |
+| `cursor.selfTurnsSince(other)` | `Num()` | Signed visible self turns, `cursor` minus `other`. |
+| `cursor.totalTurnsSince(other)` | `Num()` | Signed visible user-plus-self turns, `cursor` minus `other`. |
 
 Each method counts turns from `other` up to the receiver, so a later receiver yields a positive count and a `Dialog.cursor` receiver measures up to the present. The receiver and the argument are each `Dialog.cursor` or a stored cursor cell, which makes two stored cursors directly comparable.
 
 A cursor remembers which view it was read from and counts turns only within that view. Two cursors are comparable only when they share a view: comparing across views is an authoring error — it poisons the traversal and the issue reason names both views, rather than computing a meaningless distance.
 
-Views come from the host. It decides how much of an arc shares one conversation projection, and it may read a node's `hostParams` to decide. An arc that runs entirely under one view has every cursor comparable with every other. Otherwise, keep each cursor's stores and comparisons among nodes the host projects alike.
+The host chooses the view. Even within one node, an instruction or observation may read a different conversation. Compare cursors only in scopes that share a view.
 
 ```js
 let startedAt = Dialog.Cursor();
@@ -1274,7 +1286,7 @@ Cursor values cannot be observed with `$observe()` or `$observeOrAsk()`.
 
 | Form | Type | Description |
 | --- | --- | --- |
-| `this.deflection.escaped(Target)` | `boolean` | Whether the pending deflection came up through one of this node's own entries of `Target` (canonical, `forgetful`, or `newcopy`). `Target` is a bare node/import. Available in `this.catchDeflection` and deflected `this.effects`. |
+| `this.deflection.escaped(Target)` | `Bool()` | Whether the pending deflection came up through one of this node's own entries of `Target` (canonical, `forgetful`, or `newcopy`). `Target` is a bare node/import. Available in `this.catchDeflection` and deflected `this.effects`. |
 
 ### Interruption
 
@@ -1282,8 +1294,8 @@ Cursor values cannot be observed with `$observe()` or `$observeOrAsk()`.
 
 | Form | Type | Description |
 | --- | --- | --- |
-| `this.interruption.id` | `string` | Host-defined identifier of the interruption being caught. |
-| `this.interruption.reason` | `string` | Host-provided explanation, or `""` when omitted. |
+| `this.interruption.id` | `Str()` | Host-defined identifier of the interruption being caught. |
+| `this.interruption.reason` | `Str()` | Host-provided explanation, or `""` when omitted. |
 
 ### Pending State
 
@@ -1291,7 +1303,7 @@ Cursor values cannot be observed with `$observe()` or `$observeOrAsk()`.
 
 | Form | Type | Description |
 | --- | --- | --- |
-| `this.pendingState` | `State.COVERED \| State.DEFLECTED` | The outcome that will become the current node's terminal state after effects finish. |
+| `this.pendingState` | `State.COVERED` or `State.DEFLECTED` | The outcome that will become the current node's terminal state after effects finish. |
 
 ## Node Outcome Constants
 

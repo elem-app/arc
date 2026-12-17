@@ -1567,7 +1567,7 @@ function Main() {
       const seeded = runtime.newTraversal(arc("transition-invoke-arc", "Main"));
       seeded.phase = "entered";
 
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const brief = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(brief.transition).toBeUndefined();
       expect(brief.instructions.map((item) => item.text)).toEqual(["work"]);
     });
@@ -1591,7 +1591,7 @@ function Main() {
       const seeded = runtime.newTraversal(arc("transition-invoke-arc", "Main"));
       seeded.phase = "entered";
 
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const brief = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(brief.transition).toBeUndefined();
       expect(rootTraversal(brief).cells.n).toBe(7);
       expect(brief.instructions.map((item) => item.text)).toEqual(["work"]);

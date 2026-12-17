@@ -38,7 +38,7 @@ describe("expr.arc-ref", () => {
     });
     const runtime = new Runtime().add("main", document).init();
     const brief = actionProgress(
-      runtime.enterArc(toArcRef("main", "Main"), EMPTY_DIALOG, {
+      runtime.enterArc(toArcRef("main", "Main"), () => EMPTY_DIALOG, {
         args: { ref: "argument value" },
       }),
     );
@@ -61,7 +61,7 @@ describe("expr.arc-ref", () => {
     });
     const runtime = new Runtime().add("main", document).init();
     const brief = actionTerminal(
-      runtime.enterArc(toArcRef("main", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(toArcRef("main", "Main"), () => EMPTY_DIALOG),
     );
     expect(brief.issues).toEqual([]);
     expect(brief.traversals[0]?.cells.observed).toBe("return value");
@@ -95,7 +95,7 @@ describe("expr.arc-ref", () => {
       )
       .init();
     const brief = actionTerminal(
-      runtime.enterArc(toArcRef("main", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(toArcRef("main", "Main"), () => EMPTY_DIALOG),
     );
     expect(brief.issues).toContainEqual(
       expect.objectContaining({
@@ -181,9 +181,9 @@ describe("expr.arc-ref", () => {
       }`),
       )
       .init();
-    expect(JSON.stringify(runtime.startTrigger([], EMPTY_DIALOG))).toContain(
-      "arc:main:Main",
-    );
+    expect(
+      JSON.stringify(runtime.startTrigger([], () => EMPTY_DIALOG)),
+    ).toContain("arc:main:Main");
     expect(run(runtime, "main", "Main").instructions[0]?.text).toBe(
       "field value",
     );

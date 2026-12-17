@@ -913,7 +913,7 @@ function Main() {
       .init();
 
     const call = actionProgress(
-      runtime.enterArc(toArcRef("brief-operation", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(toArcRef("brief-operation", "Main"), () => EMPTY_DIALOG),
     );
     expect(call.hostCalls[0]?.operation).toBe("run");
     const effect = progressBrief(runtime, call, {
@@ -949,7 +949,7 @@ function Main() {
       .add("accepted-color", parse(source("red")))
       .init();
     const call = actionProgress(
-      accepted.enterArc(toArcRef("accepted-color", "Main"), EMPTY_DIALOG),
+      accepted.enterArc(toArcRef("accepted-color", "Main"), () => EMPTY_DIALOG),
     );
     expect(call.hostCalls[0]?.arguments).toEqual(["red"]);
 
@@ -1009,11 +1009,10 @@ function Main() {
     });
     expect(first.issues).toEqual([]);
 
-    const terminal = runtime.progress(
-      first,
-      { move: "proceed", hostCalls: resolvedHostCalls(first) },
-      EMPTY_DIALOG,
-    );
+    const terminal = runtime.progress(first, {
+      move: "proceed",
+      hostCalls: resolvedHostCalls(first),
+    });
 
     expect(terminal.canProgress).toBe(false);
     expect(terminal.issues).toContainEqual(
@@ -1047,7 +1046,7 @@ function Main() {
     const brief = actionProgress(
       runtime.enterArc(
         toArcRef("semantic-text-parameter", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
 
@@ -1149,20 +1148,16 @@ function Right() {
 `),
       )
       .init();
-    const first = runtime.startTrigger([], EMPTY_DIALOG);
+    const first = runtime.startTrigger([], () => EMPTY_DIALOG);
     expect(first.hostCalls).toHaveLength(2);
     const left = first.hostCalls.find((call) => call.operation === "left")!;
     const right = first.hostCalls.find((call) => call.operation === "right")!;
-    const retried = runtime.progressTrigger(
-      first,
-      {
-        hostCalls: {
-          [left.id]: { status: "resolved", value: false },
-          [right.id]: { status: "resolved", value: "invalid" },
-        },
+    const retried = runtime.progressTrigger(first, {
+      hostCalls: {
+        [left.id]: { status: "resolved", value: false },
+        [right.id]: { status: "resolved", value: "invalid" },
       },
-      EMPTY_DIALOG,
-    );
+    });
 
     expect(retried.hostCalls.map((call) => call.id)).toEqual([right.id]);
     expect(retried.issues).toContainEqual(
@@ -1195,19 +1190,15 @@ function Right() {
 `),
       )
       .init();
-    const first = runtime.startTrigger([], EMPTY_DIALOG);
+    const first = runtime.startTrigger([], () => EMPTY_DIALOG);
     const left = first.hostCalls.find((call) => call.operation === "left")!;
     const right = first.hostCalls.find((call) => call.operation === "right")!;
-    const retried = runtime.progressTrigger(
-      first,
-      {
-        hostCalls: {
-          [left.id]: { status: "resolved", value: false },
-          [right.id]: { status: "resolved", value: Number.POSITIVE_INFINITY },
-        },
+    const retried = runtime.progressTrigger(first, {
+      hostCalls: {
+        [left.id]: { status: "resolved", value: false },
+        [right.id]: { status: "resolved", value: Number.POSITIVE_INFINITY },
       },
-      EMPTY_DIALOG,
-    );
+    });
 
     expect(retried.hostCalls.map((call) => call.id)).toEqual([right.id]);
     expect(retried.issues).toContainEqual(
@@ -1216,11 +1207,9 @@ function Right() {
         reasonCode: "host-call-non-finite-number",
       }),
     );
-    const matched = runtime.progressTrigger(
-      retried,
-      { hostCalls: { [right.id]: { status: "resolved", value: true } } },
-      EMPTY_DIALOG,
-    );
+    const matched = runtime.progressTrigger(retried, {
+      hostCalls: { [right.id]: { status: "resolved", value: true } },
+    });
     expect(matched.matched).toBe(
       toArcRef("typed-result-generic-sanitization", "Right"),
     );
@@ -1245,18 +1234,17 @@ function Main() {
       )
       .init();
     const first = actionProgress(
-      runtime.enterArc(toArcRef("typed-result-unset", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(
+        toArcRef("typed-result-unset", "Main"),
+        () => EMPTY_DIALOG,
+      ),
     );
-    const terminal = runtime.progress(
-      first,
-      {
-        move: "proceed",
-        hostCalls: {
-          [first.hostCalls[0]!.id]: { status: "resolved", value: undefined },
-        },
+    const terminal = runtime.progress(first, {
+      move: "proceed",
+      hostCalls: {
+        [first.hostCalls[0]!.id]: { status: "resolved", value: undefined },
       },
-      EMPTY_DIALOG,
-    );
+    });
 
     expect(terminal).toMatchObject({
       canProgress: false,
@@ -1302,22 +1290,18 @@ function Main() {
     const artifactCall = actionProgress(
       artifactRuntime.enterArc(
         toArcRef("typed-artifact-result", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
-    const artifactDone = artifactRuntime.progress(
-      artifactCall,
-      {
-        move: "proceed",
-        hostCalls: {
-          [artifactCall.hostCalls[0]!.id]: {
-            status: "resolved",
-            value: createArtifactValue("notes/a.md"),
-          },
+    const artifactDone = artifactRuntime.progress(artifactCall, {
+      move: "proceed",
+      hostCalls: {
+        [artifactCall.hostCalls[0]!.id]: {
+          status: "resolved",
+          value: createArtifactValue("notes/a.md"),
         },
       },
-      EMPTY_DIALOG,
-    );
+    });
     expect(rootTraversal(artifactDone).cells.value).toEqual(
       createArtifactValue("notes/a.md"),
     );
@@ -1338,7 +1322,7 @@ function Main() {
     const stringCall = actionProgress(
       stringRuntime.enterArc(
         toArcRef("typed-string-result", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const rejected = progressBrief(stringRuntime, stringCall, {
@@ -1373,16 +1357,12 @@ function Main() {
 `),
       )
       .init();
-    const trigger = runtime.startTrigger([], EMPTY_DIALOG);
-    const triggerRetry = runtime.progressTrigger(
-      trigger,
-      {
-        hostCalls: {
-          [trigger.hostCalls[0]!.id]: { status: "resolved", value: "invalid" },
-        },
+    const trigger = runtime.startTrigger([], () => EMPTY_DIALOG);
+    const triggerRetry = runtime.progressTrigger(trigger, {
+      hostCalls: {
+        [trigger.hostCalls[0]!.id]: { status: "resolved", value: "invalid" },
       },
-      EMPTY_DIALOG,
-    );
+    });
     expect(triggerRetry.issues).toContainEqual(
       expect.objectContaining({ reasonCode: "host-call-result-type" }),
     );
@@ -1423,7 +1403,7 @@ function Main() {
     const call = actionProgress(
       runtime.enterArc(
         toArcRef("typed-result-pin-replay", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const blocked = progressBrief(runtime, call, {
@@ -1476,7 +1456,7 @@ function Main() {
     const call = actionProgress(
       runtime.enterArc(
         toArcRef("typed-artifact-pin-evidence", "Main"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const blocked = progressBrief(runtime, call, {
@@ -1707,7 +1687,7 @@ describe("shared Union host declarations", () => {
       )
       .init();
     const brief = actionProgress(
-      runtime.enterArc(toArcRef("union-arguments", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(toArcRef("union-arguments", "Main"), () => EMPTY_DIALOG),
     );
     expect(brief.hostCalls[0]?.arguments).toEqual([
       9,
@@ -1738,7 +1718,7 @@ describe("shared Union host declarations", () => {
         .init();
       if (value === true) {
         const terminal = actionTerminal(
-          runtime.enterArc(toArcRef(source, "Main"), EMPTY_DIALOG),
+          runtime.enterArc(toArcRef(source, "Main"), () => EMPTY_DIALOG),
         );
         expect(terminal.issues).toContainEqual(
           expect.objectContaining({ reasonCode: "invalid-host-argument" }),
@@ -1746,7 +1726,7 @@ describe("shared Union host declarations", () => {
         expect("hostCalls" in terminal).toBe(false);
       } else {
         const brief = actionProgress(
-          runtime.enterArc(toArcRef(source, "Main"), EMPTY_DIALOG),
+          runtime.enterArc(toArcRef(source, "Main"), () => EMPTY_DIALOG),
         );
         expect(brief.hostCalls[0]?.arguments).toEqual([value]);
       }
@@ -1798,7 +1778,7 @@ describe("shared Union host declarations", () => {
       )
       .init();
     const first = actionProgress(
-      runtime.enterArc(toArcRef("union-result", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(toArcRef("union-result", "Main"), () => EMPTY_DIALOG),
     );
     expect(first.hostCalls[0]?.arguments).toEqual(["no_preference"]);
     const id = first.hostCalls[0]!.id;

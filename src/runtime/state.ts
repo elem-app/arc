@@ -10,6 +10,7 @@ import type {
   ObservationGroupReport,
   ObservationMeta,
   ObservationReport,
+  ProjectDialog,
   RuntimeIssue,
   ScalarObservationMeta,
   StructObservationMeta,
@@ -81,7 +82,6 @@ import {
   type ArrayElementValue,
   type ArrayValue,
   type CellValue,
-  type Dialog,
   type DialogCursor,
   type ObservedValue,
   type PayloadValue,
@@ -134,7 +134,7 @@ export type Accumulator = {
   entry: RegistryEntry;
   traversal: Traversal;
   traversals: ArcTraversalSet;
-  dialog: Dialog;
+  projectDialog: ProjectDialog;
   phase: "plan" | "apply";
   stage: "trigger" | "action";
   judgments: JudgmentBrief[];
@@ -144,7 +144,6 @@ export type Accumulator = {
   hostCallValueDemands: Set<BriefId>;
   instructions: InstructionBrief[];
   hostParams?: PayloadValue;
-  hostParamsActive: boolean;
   blocked: boolean;
   /**
    * Latched, not-yet-yielded position changes for this walk. Appended at
@@ -238,6 +237,7 @@ export type ActionBriefSnapshot = Omit<ActionBrief, "traversals">;
 export type TriggerBriefSnapshot = Omit<TriggerBrief, "deps" | "traversals">;
 
 export type ActionBriefState = {
+  projectDialog: ProjectDialog;
   referenceBindings: ReferenceBindings;
   entries: ReadonlyMap<ArcRef, RegistryEntry>;
   entry: RegistryEntry;
@@ -262,11 +262,11 @@ export type TriggerCandidateState = {
 };
 
 export type TriggerBriefState = {
+  projectDialog: ProjectDialog;
   referenceBindings: ReferenceBindings;
   entries: ReadonlyMap<ArcRef, RegistryEntry>;
   triggerEntries: ReadonlyMap<ArcRef, RegistryEntry>;
   traversals: ArcTraversalSet;
-  dialog: Dialog;
   priorReport: TriggerReport;
   candidates: Map<ArcRef, TriggerCandidateState>;
   snapshot: TriggerBriefSnapshot;
@@ -278,7 +278,7 @@ export function createAccumulator(
   entry: RegistryEntry,
   traversal: Traversal,
   traversals: ArcTraversalSet,
-  dialog: Dialog,
+  projectDialog: ProjectDialog,
   phase: "plan" | "apply",
   stage: Accumulator["stage"],
 ): Accumulator {
@@ -288,7 +288,7 @@ export function createAccumulator(
     referenceBindings,
     traversal,
     traversals,
-    dialog,
+    projectDialog,
     phase,
     stage,
     judgments: [],
@@ -296,7 +296,6 @@ export function createAccumulator(
     hostCalls: [],
     hostCallValueDemands: new Set(),
     instructions: [],
-    hostParamsActive: false,
     blocked: false,
     transition: undefined,
     issues: [],
@@ -1488,7 +1487,7 @@ export function hasPendingTransitionLatch(accum: Accumulator): boolean {
 
 /**
  * Flushes the transition latch at the transition block sink, beside the active
- * frame: stamps `position` — the view coordinate, which may differ from the
+ * frame: stamps `position` — the next node, which may differ from the
  * frame's resume coordinate — onto the latch for the brief payload, and
  * persists the stretch (`exited`/`entered`) onto the action root as
  * `pendingTransition`.
@@ -1717,11 +1716,13 @@ export function normalizeResolutionStatement(
   if (statement.kind === "observeGroup") {
     return {
       kind: "observeGroup",
+      hostParams: normalizePayloadValue(statement.hostParams),
       targets: statement.targets.map((target) => normalizeCellTarget(target)),
     };
   }
   return {
     kind: "observe",
+    hostParams: normalizePayloadValue(statement.hostParams),
     target: normalizeCellTarget(statement.target),
     question:
       statement.question !== undefined

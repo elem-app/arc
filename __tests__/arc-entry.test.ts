@@ -35,9 +35,13 @@ describe("Arc entry and terminal action output", () => {
     const runtime = new Runtime().add("satisfies-channels", doc).init();
     for (const x of [9, "9"]) {
       const brief = actionTerminal(
-        runtime.enterArc(arc("satisfies-channels", "Main"), EMPTY_DIALOG, {
-          args: { x },
-        }),
+        runtime.enterArc(
+          arc("satisfies-channels", "Main"),
+          () => EMPTY_DIALOG,
+          {
+            args: { x },
+          },
+        ),
       );
       expect(rootTraversal(brief).cells).toMatchObject({
         before: false,
@@ -62,30 +66,36 @@ describe("Arc entry and terminal action output", () => {
     const reference = arc("union-entry", "Main");
     for (const hour of [9, "none"]) {
       const first = actionProgress(
-        runtime.enterArc(reference, EMPTY_DIALOG, { args: { hour } }),
+        runtime.enterArc(reference, () => EMPTY_DIALOG, { args: { hour } }),
       );
       expect(first.instructions[0]?.text).toBe(`Hour ${hour}; ordered true`);
       const snapshot = JSON.parse(
         JSON.stringify(first.traversals),
       ) as ArcTraversalSet;
-      const resumed = actionProgress(runtime.start(snapshot, EMPTY_DIALOG));
+      const resumed = actionProgress(
+        runtime.start(snapshot, () => EMPTY_DIALOG),
+      );
       expect(resumed.instructions).toEqual(first.instructions);
       snapshot[0]!.cells.choice = false;
-      expect(() => runtime.start(snapshot, EMPTY_DIALOG)).toThrow(
+      expect(() => runtime.start(snapshot, () => EMPTY_DIALOG)).toThrow(
         /union guarantee/,
       );
     }
     expect(() =>
-      runtime.enterArc(reference, EMPTY_DIALOG, { args: { hour: false } }),
+      runtime.enterArc(reference, () => EMPTY_DIALOG, {
+        args: { hour: false },
+      }),
     ).toThrow();
     const first = actionProgress(
-      runtime.enterArc(reference, EMPTY_DIALOG, { args: { hour: "none" } }),
+      runtime.enterArc(reference, () => EMPTY_DIALOG, {
+        args: { hour: "none" },
+      }),
     );
     const invalid = JSON.parse(
       JSON.stringify(first.traversals),
     ) as ArcTraversalSet;
     invalid[0]!.enterChannels.args.hour = { kind: "value", value: false };
-    expect(() => runtime.start(invalid, EMPTY_DIALOG)).toThrow(
+    expect(() => runtime.start(invalid, () => EMPTY_DIALOG)).toThrow(
       /union guarantee/,
     );
   });
@@ -116,9 +126,13 @@ function Other() {
       .init();
 
     const brief = actionProgress(
-      runtime.enterArc(arc("direct-trigger-bypass", "Direct"), EMPTY_DIALOG, {
-        args: { input: "ready" },
-      }),
+      runtime.enterArc(
+        arc("direct-trigger-bypass", "Direct"),
+        () => EMPTY_DIALOG,
+        {
+          args: { input: "ready" },
+        },
+      ),
     );
 
     expect(brief.judgments).toEqual([]);
@@ -141,12 +155,12 @@ function Other() {
       )
       .init();
     const ref = arc("direct-omitted-trigger", "Main");
-    const trigger = runtime.startTrigger([], EMPTY_DIALOG);
+    const trigger = runtime.startTrigger([], () => EMPTY_DIALOG);
     expect(trigger.matched).toBeUndefined();
     expect(trigger.matchableArcs).toEqual([]);
     expect(trigger.traversals).toEqual([]);
 
-    const brief = actionProgress(runtime.enterArc(ref, EMPTY_DIALOG));
+    const brief = actionProgress(runtime.enterArc(ref, () => EMPTY_DIALOG));
     expect(brief.instructions.map((item) => item.text)).toEqual([
       "direct entry",
     ]);
@@ -169,20 +183,21 @@ function Main() {
       .add("frontier-equivalence", parse(source))
       .init();
     const direct = actionProgress(
-      directRuntime.enterArc(arc("frontier-equivalence", "Main"), EMPTY_DIALOG),
+      directRuntime.enterArc(
+        arc("frontier-equivalence", "Main"),
+        () => EMPTY_DIALOG,
+      ),
     );
 
     const triggeredRuntime = new Runtime()
       .add("frontier-equivalence", parse(source))
       .init();
-    const trigger = triggeredRuntime.startTrigger([], EMPTY_DIALOG);
-    const selected = triggeredRuntime.progressTrigger(
-      trigger,
-      { preferredMatch: arc("frontier-equivalence", "Main") },
-      EMPTY_DIALOG,
-    );
+    const trigger = triggeredRuntime.startTrigger([], () => EMPTY_DIALOG);
+    const selected = triggeredRuntime.progressTrigger(trigger, {
+      preferredMatch: arc("frontier-equivalence", "Main"),
+    });
     const triggered = actionProgress(
-      triggeredRuntime.start(selected.traversals, EMPTY_DIALOG),
+      triggeredRuntime.start(selected.traversals, () => EMPTY_DIALOG),
     );
 
     expect(direct.instructions).toEqual(triggered.instructions);
@@ -236,7 +251,7 @@ function Main(args = {
     } satisfies Record<string, CellValue>;
 
     const terminal = actionTerminal(
-      runtime.enterArc(arcRef, EMPTY_DIALOG, { args: validArgs }),
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, { args: validArgs }),
     );
     expect(terminal.outcome).toBe("covered");
     const amountLink = rootTraversal(terminal).enterChannels.args.amount;
@@ -246,35 +261,38 @@ function Main(args = {
     expect(Object.is(amountLink.value, -0)).toBe(false);
 
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: { missing: true },
       }),
     ).toThrow(/Unknown args channel key/);
     expect(() =>
-      runtime.enterArc(arc("root-schema-families", "Missing"), EMPTY_DIALOG),
+      runtime.enterArc(
+        arc("root-schema-families", "Missing"),
+        () => EMPTY_DIALOG,
+      ),
     ).toThrow(/Unknown arc/);
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: { choice: "c" },
       }),
     ).toThrow(/args\.choice/);
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: { amount: Number.POSITIVE_INFINITY },
       }),
     ).toThrow(/finite/);
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: { position: 1.5 },
       }),
     ).toThrow(/non-negative integer/);
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: { cursor: { user: -1, self: 0 } },
       }),
     ).toThrow(/valid Dialog cursor/);
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: {
           cursor: {
             user: 0,
@@ -286,7 +304,7 @@ function Main(args = {
       }),
     ).toThrow(/valid Dialog cursor/);
     expect(() =>
-      runtime.enterArc(arcRef, EMPTY_DIALOG, {
+      runtime.enterArc(arcRef, () => EMPTY_DIALOG, {
         args: { items: ["x", 1] },
       }),
     ).toThrow(/requires a string value/);
@@ -336,7 +354,9 @@ function Main(
       const traversal = runtime.newTraversal(arc("restored-cell-spec", "Main"));
       traversal.phase = "entered";
       traversal.cells[name] = value as CellValue;
-      expect(() => runtime.start([traversal], EMPTY_DIALOG)).toThrow(message);
+      expect(() => runtime.start([traversal], () => EMPTY_DIALOG)).toThrow(
+        message,
+      );
     }
 
     const channelRuntime = new Runtime()
@@ -351,7 +371,7 @@ function Main(
       value: 1,
     };
     expect(() =>
-      channelRuntime.startTrigger([channelTraversal], EMPTY_DIALOG),
+      channelRuntime.startTrigger([channelTraversal], () => EMPTY_DIALOG),
     ).toThrow(/Invalid persisted traversal state.*string guarantee/);
   });
 
@@ -394,7 +414,7 @@ function Main(args = { gate: Bool() }) {
       const brief = actionProgress(
         runtime.enterArc(
           arc(`restored-snapshot-${_label}`, "Main"),
-          EMPTY_DIALOG,
+          () => EMPTY_DIALOG,
           { args: { gate: true } },
         ),
       );
@@ -410,7 +430,7 @@ function Main(args = { gate: Bool() }) {
       }
       corrupt(state.preSnapshot);
 
-      expect(() => runtime.start(revived, EMPTY_DIALOG)).toThrow(message);
+      expect(() => runtime.start(revived, () => EMPTY_DIALOG)).toThrow(message);
     },
   );
 
@@ -433,9 +453,13 @@ function Transform(
       .init();
     const input = createArtifactValue("incoming/source.md");
     const first = actionProgress(
-      firstRuntime.enterArc(arc("artifact-entry", "Transform"), EMPTY_DIALOG, {
-        args: { input, slug: "summary" },
-      }),
+      firstRuntime.enterArc(
+        arc("artifact-entry", "Transform"),
+        () => EMPTY_DIALOG,
+        {
+          args: { input, slug: "summary" },
+        },
+      ),
     );
     (input as { $path: string }).$path = "mutated-after-entry.md";
 
@@ -455,7 +479,9 @@ function Transform(
     const secondRuntime = new Runtime()
       .add("artifact-entry", parse(source))
       .init();
-    const restored = actionProgress(secondRuntime.start(revived, EMPTY_DIALOG));
+    const restored = actionProgress(
+      secondRuntime.start(revived, () => EMPTY_DIALOG),
+    );
     const terminal = progressTerminal(secondRuntime, restored, {
       move: "proceed",
       instructions: appliedInstructions(restored),
@@ -497,9 +523,13 @@ function Main(args = { input: Artifact() }) {}
 
     for (const value of invalidValues) {
       try {
-        runtime.enterArc(arc("artifact-entry-invalid", "Main"), EMPTY_DIALOG, {
-          args: { input: value as CellValue },
-        });
+        runtime.enterArc(
+          arc("artifact-entry-invalid", "Main"),
+          () => EMPTY_DIALOG,
+          {
+            args: { input: value as CellValue },
+          },
+        );
         throw new Error("expected direct Artifact argument rejection");
       } catch (error) {
         expect(error).toMatchObject({ reasonCode: "invalid-arc-argument" });
@@ -528,27 +558,26 @@ function Initialize(args = { slug: Str() }) {
       .init();
 
     const first = actionProgress(
-      runtime.enterArc(arc("artifact-unbound", "Read"), EMPTY_DIALOG),
+      runtime.enterArc(arc("artifact-unbound", "Read"), () => EMPTY_DIALOG),
     );
     expect(first.instructions.map((item) => item.text)).toEqual([
       "unset Artifact arg",
     ]);
     const readPoison = actionTerminal(
-      runtime.progress(
-        first,
-        {
-          move: "proceed",
-          instructions: appliedInstructions(first),
-        },
-        EMPTY_DIALOG,
-      ),
+      runtime.progress(first, {
+        move: "proceed",
+        instructions: appliedInstructions(first),
+      }),
     );
     expect(readPoison.issues[0]).toMatchObject({
       reasonCode: "invalid-template-interpolation",
     });
 
     const initializerPoison = actionTerminal(
-      runtime.enterArc(arc("artifact-unbound", "Initialize"), EMPTY_DIALOG),
+      runtime.enterArc(
+        arc("artifact-unbound", "Initialize"),
+        () => EMPTY_DIALOG,
+      ),
     );
     expect(initializerPoison.issues[0]).toMatchObject({
       reasonCode: "invalid-template-interpolation",
@@ -574,7 +603,7 @@ function Main(args = { flag: Bool(), items: Array(Str()) }) {
       .init();
     const items: CellValue = ["kept"];
     const transition = actionProgress(
-      first.enterArc(arc("root-args-persistence", "Main"), EMPTY_DIALOG, {
+      first.enterArc(arc("root-args-persistence", "Main"), () => EMPTY_DIALOG, {
         args: { flag: true, items },
       }),
     );
@@ -586,10 +615,8 @@ function Main(args = { flag: Bool(), items: Array(Str()) }) {
     const second = new Runtime()
       .add("root-args-persistence", parse(source))
       .init();
-    const reyielded = actionProgress(second.start(revived, EMPTY_DIALOG));
-    const projected = actionProgress(
-      settleTransitions(second, reyielded, EMPTY_DIALOG),
-    );
+    const reyielded = actionProgress(second.start(revived, () => EMPTY_DIALOG));
+    const projected = actionProgress(settleTransitions(second, reyielded));
 
     expect(projected.instructions.map((item) => item.text)).toEqual([
       "projected",
@@ -616,7 +643,7 @@ function Main(args = { optional: Bool() }) {
       .init();
 
     const brief = actionProgress(
-      runtime.enterArc(arc("root-omitted-arg", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(arc("root-omitted-arg", "Main"), () => EMPTY_DIALOG),
     );
     expect(brief.instructions.map((item) => item.text)).toEqual(["unset"]);
   });
@@ -634,7 +661,7 @@ function Main() {
       )
       .init();
     const frontier = actionProgress(
-      runtime.enterArc(arc("brief-shapes", "Main"), EMPTY_DIALOG),
+      runtime.enterArc(arc("brief-shapes", "Main"), () => EMPTY_DIALOG),
     );
 
     expect(frontier).toMatchObject({
@@ -688,13 +715,13 @@ function Set(returns = { output: Str(), count: Num() }) {
       .init();
 
     const none = actionTerminal(
-      runtime.enterArc(arc("root-return-results", "None"), EMPTY_DIALOG),
+      runtime.enterArc(arc("root-return-results", "None"), () => EMPTY_DIALOG),
     );
     const unset = actionTerminal(
-      runtime.enterArc(arc("root-return-results", "Unset"), EMPTY_DIALOG),
+      runtime.enterArc(arc("root-return-results", "Unset"), () => EMPTY_DIALOG),
     );
     const setFrontier = actionProgress(
-      runtime.enterArc(arc("root-return-results", "Set"), EMPTY_DIALOG),
+      runtime.enterArc(arc("root-return-results", "Set"), () => EMPTY_DIALOG),
     );
     const set = progressTerminal(runtime, setFrontier, {
       move: "proceed",
@@ -719,7 +746,7 @@ function Main(args = { input: Str() }, returns = { output: Str() }) {
 `;
     const first = new Runtime().add("root-return-resume", parse(source)).init();
     const blocked = actionProgress(
-      first.enterArc(arc("root-return-resume", "Main"), EMPTY_DIALOG, {
+      first.enterArc(arc("root-return-resume", "Main"), () => EMPTY_DIALOG, {
         args: { input: "persisted" },
       }),
     );
@@ -730,7 +757,7 @@ function Main(args = { input: Str() }, returns = { output: Str() }) {
     const restored = actionProgress(
       second.start(
         JSON.parse(JSON.stringify(blocked.traversals)) as ArcTraversalSet,
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const terminal = progressTerminal(second, restored, {
@@ -779,42 +806,34 @@ function HostPoison(returns = { output: Str() }) {
     const deflectFrontier = actionProgress(
       runtime.enterArc(
         arc("noncommitting-root-results", "Deflected"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const deflectedEffects = actionProgress(
-      runtime.progress(deflectFrontier, { move: "deflect" }, EMPTY_DIALOG),
+      runtime.progress(deflectFrontier, { move: "deflect" }),
     );
-    const deflectedOutput = runtime.progress(
-      deflectedEffects,
-      {
-        move: "proceed",
-        hostCalls: resolvedHostCalls(deflectedEffects),
-      },
-      EMPTY_DIALOG,
-    );
+    const deflectedOutput = runtime.progress(deflectedEffects, {
+      move: "proceed",
+      hostCalls: resolvedHostCalls(deflectedEffects),
+    });
     const deflected = actionTerminal(deflectedOutput);
     const authored = actionTerminal(
       runtime.enterArc(
         arc("noncommitting-root-results", "AuthoredPoison"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const hostFrontier = actionProgress(
       runtime.enterArc(
         arc("noncommitting-root-results", "HostPoison"),
-        EMPTY_DIALOG,
+        () => EMPTY_DIALOG,
       ),
     );
     const host = actionTerminal(
-      runtime.progress(
-        hostFrontier,
-        {
-          move: "poison",
-          poisonReason: { reasonCode: "host-test", reason: "host stopped" },
-        },
-        EMPTY_DIALOG,
-      ),
+      runtime.progress(hostFrontier, {
+        move: "poison",
+        poisonReason: { reasonCode: "host-test", reason: "host stopped" },
+      }),
     );
 
     expect(deflected).toMatchObject({ outcome: "deflected" });
@@ -853,7 +872,7 @@ function Second() {}
     enteredSecond.enterCount = 1;
 
     const terminal = actionTerminal(
-      runtime.start([dormantFirst, enteredSecond], EMPTY_DIALOG),
+      runtime.start([dormantFirst, enteredSecond], () => EMPTY_DIALOG),
     );
 
     expect(terminal.root).toBe(arc("multi-root-result", "Second"));
@@ -872,7 +891,7 @@ it("proto.action-result exposes composite returns independently of retained stat
     )
     .init();
   const done = actionTerminal(
-    runtime.enterArc(arc("owned-result", "Main"), EMPTY_DIALOG),
+    runtime.enterArc(arc("owned-result", "Main"), () => EMPTY_DIALOG),
   );
   const rows = done.returns?.rows;
   if (!Array.isArray(rows)) throw new Error("Expected rows");

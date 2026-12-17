@@ -77,11 +77,11 @@ function Main() {}
     const dialog = { cursor: { user: 0, self: 0 }, lastTurns: [] };
     for (const execute of [
       () => runtime.newTraversal("arc:main-arc:Main"),
-      () => runtime.startTrigger([], dialog),
-      () => runtime.progressTrigger({} as never, {} as never, dialog),
-      () => runtime.start([], dialog),
-      () => runtime.enterArc("arc:main-arc:Main", dialog),
-      () => runtime.progress({} as never, {} as never, dialog),
+      () => runtime.startTrigger([], () => dialog),
+      () => runtime.progressTrigger({} as never, {} as never),
+      () => runtime.start([], () => dialog),
+      () => runtime.enterArc("arc:main-arc:Main", () => dialog),
+      () => runtime.progress({} as never, {} as never),
     ]) {
       expect(execute).toThrow(/Runtime\.init\(\)/);
     }

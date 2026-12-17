@@ -2928,6 +2928,37 @@ function parseEnterChannelMap(
 
 type ObserveMethod = "observe" | "observeOrAsk";
 
+function parseObservationOptions(
+  method: ObserveMethod,
+  options: acorn.Expression | acorn.SpreadElement | undefined,
+): PayloadValue {
+  if (!options) return undefined;
+  const owner = `$${method}()`;
+  if (options.type !== "ObjectExpression") {
+    throw new Error(`${owner} options must be an object literal`);
+  }
+  let hostParams: PayloadValue;
+  for (const property of options.properties) {
+    if (property.type === "SpreadElement" || property.computed) {
+      throw new Error(
+        `${owner} options do not support spread or computed keys`,
+      );
+    }
+    const key = property.key;
+    if (
+      !(key.type === "Identifier" && key.name === "hostParams") &&
+      !(key.type === "Literal" && key.value === "hostParams")
+    ) {
+      throw new Error(`${owner} options only support hostParams`);
+    }
+    if (hostParams !== undefined) {
+      throw new Error(`${owner} has duplicate hostParams`);
+    }
+    hostParams = parseHostParamsValue(property.value, `${owner}.hostParams`);
+  }
+  return hostParams;
+}
+
 function parseObserveCall(
   expression: acorn.CallExpression,
   method: ObserveMethod,
@@ -2954,21 +2985,32 @@ function parseObserveCall(
   );
   assertOrdinaryCellTarget(target, `$${method}()`);
 
-  const questionArg = expression.arguments[1];
-  const question =
-    questionArg && questionArg.type !== "SpreadElement"
-      ? parseSemanticString(
-          questionArg,
-          availableHostModules,
-          expressionContext,
-        )
-      : undefined;
+  const second = expression.arguments[1];
+  const hasQuestion =
+    second !== undefined && second.type !== "ObjectExpression";
+  const optionsIndex = hasQuestion ? 2 : 1;
+  if (
+    second?.type === "SpreadElement" ||
+    expression.arguments.length > optionsIndex + 1
+  ) {
+    throw new Error(
+      `$${method}() accepts a target, optional question and optional options object`,
+    );
+  }
+  const question = hasQuestion
+    ? parseSemanticString(second, availableHostModules, expressionContext)
+    : undefined;
+  const hostParams = parseObservationOptions(
+    method,
+    expression.arguments[optionsIndex],
+  );
 
   return {
     id: UNSTAMPED_ID,
     kind: method,
     target,
     question,
+    hostParams,
     loc: locOf(expression),
   };
 }
@@ -2985,9 +3027,9 @@ function parseObserveGroupCall(
   method: ObserveMethod,
   objectArg: acorn.ObjectExpression,
 ): ObserveGroupAction | ObserveOrAskGroupAction {
-  if (expression.arguments.length !== 1) {
+  if (expression.arguments.length > 2) {
     throw new Error(
-      `$${method}({ ... }) takes only the cell group; each cell uses its own observing question`,
+      `$${method}({ ... }) accepts a cell group and an optional options object`,
     );
   }
   const targets: CellTarget[] = [];
@@ -3020,6 +3062,7 @@ function parseObserveGroupCall(
     id: UNSTAMPED_ID,
     kind: method === "observe" ? "observeGroup" : "observeOrAskGroup",
     targets,
+    hostParams: parseObservationOptions(method, expression.arguments[1]),
     loc: locOf(expression),
   };
 }

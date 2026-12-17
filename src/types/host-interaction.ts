@@ -15,10 +15,20 @@ import type {
 import type { StructShape, UnionShape } from "./shape.js";
 import type {
   CellValue,
+  Dialog,
   ObservedValue,
   PayloadValue,
   SemanticText,
 } from "./value.js";
+
+/**
+ * Project the current conversation for the effective host parameters of an
+ * evaluation. A trigger or action chain keeps its startup projector.
+ * One runtime call may request multiple scopes from the same
+ * history snapshot. Treat the parameters as read-only. Throwing poisons the
+ * evaluating trigger candidate or active action root.
+ */
+export type ProjectDialog = (hostParams: PayloadValue) => Dialog;
 
 /**
  * A semantic boolean judgment the host may resolve for this turn.
@@ -213,8 +223,7 @@ export type ActionMove = "proceed" | "deflect" | "interrupt" | "poison";
 /**
  * The walk's position moved from one node to another.
  *
- * `position` is the node the walk now stands at: evaluation continues there,
- * and the next dialog must be projected for it. `exited`
+ * `position` is the node where evaluation continues. `exited`
  * and `entered` tell how the walk got there — the nodes it left (innermost
  * first) and the nodes it newly opened (outermost first). Both are arrays
  * because one transition covers a whole stretch of moves with no authored
@@ -224,10 +233,9 @@ export type ActionMove = "proceed" | "deflect" | "interrupt" | "poison";
  * appears in neither array because it was already open.
  *
  * `hostParams` is the position node's authored `hostParams` (`undefined` when
- * it declares none), carried so the host can decide how to project without a
- * document lookup. A transition-bearing brief carries no other work: the host
- * answers `proceed`, and the point of that report is the dialog supplied with
- * it, freshly projected for `position`.
+ * it declares none). A transition carries no other work. The host can refresh
+ * history before acknowledging it. The next evaluation may use an instruction
+ * or observation override within that node.
  */
 export type NodeTransition = TransitionStretch & {
   position: NodeRef;
@@ -349,7 +357,7 @@ export type ActionBrief = {
   instructions: InstructionBrief[];
   /**
    * The walk's position moved; the brief carries no other work. Answer
-   * `proceed` with a dialog freshly projected for `position`.
+   * `proceed` after any desired history refresh.
    */
   transition?: NodeTransition;
   /**

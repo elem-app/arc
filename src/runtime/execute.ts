@@ -56,7 +56,6 @@ import type { ArrayElementSpec } from "../types/spec.js";
 import {
   cloneWithCanonicalNumbers,
   firstNonFiniteNumberPath,
-  mergeAndClonePayload,
   type ArrayElementValue,
   type ArrayValue,
   type CellValue,
@@ -65,6 +64,7 @@ import {
 import { resolveReturnChannelBinding } from "./enter-channels.js";
 import {
   assertAssignableValue,
+  effectiveHostParams,
   evaluateValueExpression,
   findCellOwner,
   initializeArtifactCells,
@@ -74,6 +74,7 @@ import {
   requireArrayValue,
   runtimeArrayElementSpec,
   truthy,
+  withHostParams,
   writeOwnedCellPath,
   writeOwnedCellValue,
   type ActionOutcome,
@@ -593,7 +594,7 @@ function resumeTraversal(
 }
 
 /**
- * Blocks the walk at a transition gate: stamps `position` — the view
+ * Blocks the walk at a transition gate: stamps `position` — the next node
  * coordinate — onto the latch, persists the stretch onto the action root as
  * `pendingTransition`, and suspends at `traversal` under the current
  * `activeSeg` so the acknowledging report resumes exactly here. Callers set
@@ -692,7 +693,7 @@ export function resumeActiveFrame(accum: Accumulator): void {
       outcome = resumeTraversal(caller, accum, undefined);
     } else {
       // Covered/skipped: a latched exit yields its transition before the caller
-      // evaluates anything under the old view. The frame stays at the terminal
+      // resumes evaluation. The frame stays at the terminal
       // child (its guard short-circuits on resume and bubble-up redoes this
       // hop), while the position is the caller about to evaluate.
       if (hasPendingTransitionLatch(accum)) {
@@ -1108,7 +1109,7 @@ function continueTraversalControl(
 
   accum.activeSeg = { kind: "effects" };
   // Same rule for declared effects: they run (and their host calls surface)
-  // only under the node's own acknowledged view.
+  // only after acknowledgement of the node transition.
   if (node.effects && node.effects.length > 0) {
     const gated = maybeBlockForTransition(accum, traversal);
     if (gated) return gated;
@@ -1208,7 +1209,9 @@ function stepActionLeaf(
   ) {
     const step =
       statement.kind === "instruction"
-        ? runInstructionAction(traversal, node, statement, accum)
+        ? withHostParams(node, accum, statement.hostParams, () =>
+            runInstructionAction(traversal, node, statement, accum),
+          )
         : statement.kind === "invoke"
           ? stepInvoke(traversal, node, statement, accum)
           : statement.kind === "map"
@@ -1450,7 +1453,7 @@ function runEnterAction(
     // resolved target (returns commit, read-set diff, `resolveWhen`). The enter
     // stays pending exactly like the blocked branch, the frame lands at the
     // terminal child, and the acknowledging report redoes this hop through the
-    // proven bubble-up path under the fresh dialog.
+    // proven bubble-up path with the current history snapshot.
     if (hasPendingTransitionLatch(accum)) {
       persistPendingEnterState(
         traversal,
@@ -2277,38 +2280,22 @@ function stepReportedInstruction(
   // and the next report resumes it owner-first, before the enclosing body.
   // Banked evidence substitutes for its hook without re-evaluating it.
   accum.activeSeg = instructionHookSeg(statement);
-  const { deflectResult, resolveResult } = withInstructionHostParams(
-    statement,
-    node,
-    accum,
-    () => ({
-      deflectResult:
-        bankedDeflect !== undefined
-          ? ({
-              status: "resolved",
-              value: bankedDeflect,
-            } satisfies ActionOutcome<boolean>)
-          : statement.deflectWhen
-            ? evaluateDeflectWhenHook(statement, traversal, node, accum)
-            : ({
-                status: "resolved",
-                value: false,
-              } satisfies ActionOutcome<boolean>),
-      resolveResult:
-        bankedResolve !== undefined
-          ? ({
-              status: "resolved",
-              value: bankedResolve,
-            } satisfies ActionOutcome<boolean>)
-          : evaluateInstructionResolution(
-              statement,
-              traversal,
-              node,
-              accum,
-              applicationConfirmed,
-            ),
-    }),
-  );
+  const deflectResult: ActionOutcome<boolean> =
+    bankedDeflect !== undefined
+      ? { status: "resolved", value: bankedDeflect }
+      : statement.deflectWhen
+        ? evaluateDeflectWhenHook(statement, traversal, node, accum)
+        : { status: "resolved", value: false };
+  const resolveResult: ActionOutcome<boolean> =
+    bankedResolve !== undefined
+      ? { status: "resolved", value: bankedResolve }
+      : evaluateInstructionResolution(
+          statement,
+          traversal,
+          node,
+          accum,
+          applicationConfirmed,
+        );
   if (deflectResult.status !== "blocked" && truthy(deflectResult.value)) {
     // Bank accepted evidence before yielding the required acknowledgement.
     // Retain the owner SEG even for a finished lap: acknowledgement still needs
@@ -2477,20 +2464,18 @@ function collectInstructionPostcheck(
   const hostCallStart = accum.hostCalls.length;
 
   // A hook whose lap evidence is already banked poses no checks.
-  withInstructionHostParams(statement, node, accum, () => {
-    if (statement.deflectWhen && bankedDeflect === undefined) {
-      evaluateDeflectWhenHook(statement, traversal, node, accum);
-    }
-    if (statement.resolveWhen && bankedResolve === undefined) {
-      evaluateBooleanHook(
-        statement.resolveWhen,
-        traversal,
-        node,
-        accum,
-        hookSegKey(statement.id, "resolveWhen"),
-      );
-    }
-  });
+  if (statement.deflectWhen && bankedDeflect === undefined) {
+    evaluateDeflectWhenHook(statement, traversal, node, accum);
+  }
+  if (statement.resolveWhen && bankedResolve === undefined) {
+    evaluateBooleanHook(
+      statement.resolveWhen,
+      traversal,
+      node,
+      accum,
+      hookSegKey(statement.id, "resolveWhen"),
+    );
+  }
 
   return instructionPostcheckFromAccum(
     accum,
@@ -2538,27 +2523,6 @@ function withInheritedHookOwner<T>(
     return callback();
   } finally {
     accum.hookInstance = previous;
-  }
-}
-
-function withInstructionHostParams<T>(
-  statement: InstructionAction,
-  node: Node,
-  accum: Accumulator,
-  callback: () => T,
-): T {
-  const previous = accum.hostParams;
-  const previousActive = accum.hostParamsActive;
-  accum.hostParams = mergeAndClonePayload(
-    node.hostParams,
-    statement.hostParams,
-  );
-  accum.hostParamsActive = true;
-  try {
-    return callback();
-  } finally {
-    accum.hostParams = previous;
-    accum.hostParamsActive = previousActive;
   }
 }
 
@@ -3059,9 +3023,7 @@ function emitInstruction(
     phase,
     text: renderSemanticText(statement.template, traversal, node, accum),
     guidance: renderNodeGuidance(traversal, node, accum),
-    hostParams: admitBriefPayload(
-      mergeAndClonePayload(node.hostParams, statement.hostParams),
-    ),
+    hostParams: admitBriefPayload(effectiveHostParams(node, accum)),
     postcheck: cloneInstructionPostcheck(postcheck),
   });
 }

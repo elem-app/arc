@@ -229,7 +229,6 @@ export const EMPTY_DIALOG: Dialog = {
 export function settleTransitions(
   runtime: Runtime,
   brief: ActionBrief | TerminalBrief,
-  dialog: Dialog,
 ): ActionBrief | TerminalBrief {
   let current = brief;
   while (
@@ -237,7 +236,7 @@ export function settleTransitions(
     current.transition &&
     current.allowedMoves.includes("proceed")
   ) {
-    current = runtime.progress(current, { move: "proceed" }, dialog);
+    current = runtime.progress(current, { move: "proceed" });
   }
   return current;
 }
@@ -265,10 +264,16 @@ export function actionTerminal(
 export function startRun(
   runtime: Runtime,
   traversals: ArcTraversalSet,
-  dialog: Dialog,
+  dialog: Dialog | (() => Dialog),
 ): ActionBrief {
   return actionProgress(
-    settleTransitions(runtime, runtime.start(traversals, dialog), dialog),
+    settleTransitions(
+      runtime,
+      runtime.start(
+        traversals,
+        typeof dialog === "function" ? dialog : () => dialog,
+      ),
+    ),
   );
 }
 
@@ -278,7 +283,10 @@ export function startTerminal(
   dialog: Dialog,
 ): TerminalBrief {
   return actionTerminal(
-    settleTransitions(runtime, runtime.start(traversals, dialog), dialog),
+    settleTransitions(
+      runtime,
+      runtime.start(traversals, () => dialog),
+    ),
   );
 }
 
@@ -286,10 +294,9 @@ export function progressBrief(
   runtime: Runtime,
   brief: ActionBrief,
   report: ActionReport,
-  dialog: Dialog = EMPTY_DIALOG,
 ): ActionBrief {
   return actionProgress(
-    settleTransitions(runtime, runtime.progress(brief, report, dialog), dialog),
+    settleTransitions(runtime, runtime.progress(brief, report)),
   );
 }
 
@@ -297,10 +304,9 @@ export function progressTerminal(
   runtime: Runtime,
   brief: ActionBrief,
   report: ActionReport,
-  dialog: Dialog = EMPTY_DIALOG,
 ): TerminalBrief {
   return actionTerminal(
-    settleTransitions(runtime, runtime.progress(brief, report, dialog), dialog),
+    settleTransitions(runtime, runtime.progress(brief, report)),
   );
 }
 
@@ -310,7 +316,7 @@ export function startTrigger(
   traversals: ArcTraversalSet = runtime.newTraversalSet(),
   opts: { arcRefs?: readonly ArcRef[] } = {},
 ) {
-  return runtime.startTrigger(traversals, dialog, opts);
+  return runtime.startTrigger(traversals, () => dialog, opts);
 }
 
 /** Builds a void resolution report entry for every host call on the brief. */

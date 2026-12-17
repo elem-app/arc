@@ -621,43 +621,38 @@ function Main() {
       );
       seeded.phase = "entered";
 
-      const entry = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const entry = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(entry.transition).toBeDefined();
       const intro = actionProgress(
-        runtime.progress(entry, { move: "proceed" }, EMPTY_DIALOG),
+        runtime.progress(entry, { move: "proceed" }),
       );
       expect(intro.instructions.map((item) => item.text)).toEqual([
         "child intro",
       ]);
       const exit = actionProgress(
-        runtime.progress(
-          intro,
-          { move: "proceed", instructions: appliedInstructions(intro) },
-          EMPTY_DIALOG,
-        ),
+        runtime.progress(intro, {
+          move: "proceed",
+          instructions: appliedInstructions(intro),
+        }),
       );
       expect(exit.transition).toBeDefined();
       const observing = actionProgress(
-        runtime.progress(exit, { move: "proceed" }, EMPTY_DIALOG),
+        runtime.progress(exit, { move: "proceed" }),
       );
       expect(singleObservations(observing).map((item) => item.cell)).toEqual([
         "go",
       ]);
 
       const revisited = actionProgress(
-        runtime.progress(
-          observing,
-          {
-            move: "proceed",
-            observations: {
-              [observing.observations[0]!.id]: {
-                status: "resolved",
-                value: true,
-              },
+        runtime.progress(observing, {
+          move: "proceed",
+          observations: {
+            [observing.observations[0]!.id]: {
+              status: "resolved",
+              value: true,
             },
           },
-          EMPTY_DIALOG,
-        ),
+        }),
       );
 
       expect(revisited.transition).toBeUndefined();
@@ -817,14 +812,10 @@ function Main() {
 
         // Two false consultations revisit the covered target without entering it.
         const repeated = actionProgress(
-          runtime.progress(
-            brief,
-            {
-              move: "proceed",
-              judgments: { [brief.judgments[0]!.id]: false },
-            },
-            EMPTY_DIALOG,
-          ),
+          runtime.progress(brief, {
+            move: "proceed",
+            judgments: { [brief.judgments[0]!.id]: false },
+          }),
         );
         expect(repeated.transition).toBeUndefined();
         expect(repeated.instructions).toEqual([]);
@@ -1043,7 +1034,7 @@ function Main() {
       const restarted = new Runtime()
         .add("enter-loop-restored-transaction-arc", parse(source))
         .init();
-      expect(() => restarted.start(restored, EMPTY_DIALOG)).toThrow(
+      expect(() => restarted.start(restored, () => EMPTY_DIALOG)).toThrow(
         /staged returns\.verdict violates its boolean guarantee/i,
       );
     });
@@ -1915,10 +1906,9 @@ function Main(
           firstRuntime,
           firstRuntime.enterArc(
             arc("artifact-child-forwarding", "Main"),
-            EMPTY_DIALOG,
+            () => EMPTY_DIALOG,
             { args: { input: createArtifactValue("incoming.md") } },
           ),
-          EMPTY_DIALOG,
         ),
       );
       expect(first.instructions.map((item) => item.text)).toEqual([
@@ -1933,9 +1923,8 @@ function Main(
           secondRuntime,
           secondRuntime.start(
             JSON.parse(JSON.stringify(first.traversals)) as ArcTraversalSet,
-            EMPTY_DIALOG,
+            () => EMPTY_DIALOG,
           ),
-          EMPTY_DIALOG,
         ),
       );
       const terminal = progressTerminal(secondRuntime, restored, {
@@ -1977,8 +1966,10 @@ function Main() {
       const first = actionProgress(
         settleTransitions(
           runtime,
-          runtime.enterArc(arc("artifact-child-reentry", "Main"), EMPTY_DIALOG),
-          EMPTY_DIALOG,
+          runtime.enterArc(
+            arc("artifact-child-reentry", "Main"),
+            () => EMPTY_DIALOG,
+          ),
         ),
       );
       expect(first.instructions.map((item) => item.text)).toEqual([
@@ -1988,15 +1979,10 @@ function Main() {
       const second = actionProgress(
         settleTransitions(
           runtime,
-          runtime.progress(
-            first,
-            {
-              move: "proceed",
-              instructions: appliedInstructions(first),
-            },
-            EMPTY_DIALOG,
-          ),
-          EMPTY_DIALOG,
+          runtime.progress(first, {
+            move: "proceed",
+            instructions: appliedInstructions(first),
+          }),
         ),
       );
       expect(second.instructions.map((item) => item.text)).toEqual([
@@ -2767,7 +2753,7 @@ it("compose.typed-binding projects an array channel and rejects ordering it", ()
   const source =
     '"arc"; function Main(args = { words: Array(Str()) }, returns = { chosen: Str(), count: Num() }) { this.effects = () => { returns.count.$set(args.words.length); returns.chosen.$set(args.words[1]); }; }';
   const runtime = new Runtime().add("projection", parse(source)).init();
-  const done = runtime.enterArc(arc("projection", "Main"), EMPTY_DIALOG, {
+  const done = runtime.enterArc(arc("projection", "Main"), () => EMPTY_DIALOG, {
     args: { words: ["a", "b", "c"] },
   });
   expect(done).toMatchObject({

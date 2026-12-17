@@ -326,7 +326,10 @@ function Main() {
       expect(rootTraversal(brief).cells.out).toEqual([99]);
       const fresh = createRuntime();
       const restored = actionProgress(
-        fresh.start(JSON.parse(JSON.stringify(brief.traversals)), EMPTY_DIALOG),
+        fresh.start(
+          JSON.parse(JSON.stringify(brief.traversals)),
+          () => EMPTY_DIALOG,
+        ),
       );
       const done = progressTerminal(fresh, restored, {
         move: "proceed",
@@ -1008,7 +1011,9 @@ function Main() {
       const revived = JSON.parse(
         JSON.stringify(afterFirst.traversals),
       ) as ArcTraversalSet;
-      const revivedBrief = actionProgress(runtime.start(revived, EMPTY_DIALOG));
+      const revivedBrief = actionProgress(
+        runtime.start(revived, () => EMPTY_DIALOG),
+      );
       expect(revivedBrief.observations).toHaveLength(1);
 
       const done = progressTerminal(runtime, revivedBrief, {
@@ -1128,7 +1133,9 @@ function Main() {
         }
         corrupt(mapState.map);
 
-        expect(() => runtime.start(revived, EMPTY_DIALOG)).toThrow(message);
+        expect(() => runtime.start(revived, () => EMPTY_DIALOG)).toThrow(
+          message,
+        );
       },
     );
 
@@ -1213,7 +1220,9 @@ function Main() {
       const revived = JSON.parse(
         JSON.stringify(brief.traversals),
       ) as ArcTraversalSet;
-      const revivedBrief = actionProgress(runtime.start(revived, EMPTY_DIALOG));
+      const revivedBrief = actionProgress(
+        runtime.start(revived, () => EMPTY_DIALOG),
+      );
       const done = progressTerminal(runtime, revivedBrief, {
         move: "proceed",
         observations: {
@@ -1251,7 +1260,9 @@ function Main() {
       const revived = JSON.parse(
         JSON.stringify(brief.traversals),
       ) as ArcTraversalSet;
-      const revivedBrief = actionProgress(runtime.start(revived, EMPTY_DIALOG));
+      const revivedBrief = actionProgress(
+        runtime.start(revived, () => EMPTY_DIALOG),
+      );
 
       expect(revivedBrief.instructions.map((item) => item.id)).toEqual([
         instructionId,
@@ -1417,7 +1428,9 @@ function Main() {
         "req.labels",
       );
       const fresh = createRuntime();
-      const revivedBrief = actionProgress(fresh.start(revived, EMPTY_DIALOG));
+      const revivedBrief = actionProgress(
+        fresh.start(revived, () => EMPTY_DIALOG),
+      );
 
       const done = progressTerminal(fresh, revivedBrief, {
         move: "proceed",
@@ -2263,7 +2276,7 @@ describe("Union map members", () => {
       if (state?.kind !== "map" || !state.map)
         throw new Error("Expected a suspended map");
       corrupt(state.map);
-      expect(() => runtime.start(invalid, EMPTY_DIALOG)).toThrow(
+      expect(() => runtime.start(invalid, () => EMPTY_DIALOG)).toThrow(
         /Invalid persisted traversal state/,
       );
     }
@@ -2390,7 +2403,7 @@ it.each(["$map", "$filterMap"])(
     if (state?.kind !== "map" || !state.map) throw new Error("Missing arena");
     expect(state.map.nextIndex).toBe(1);
     state.map.terminals.push("unexpected");
-    expect(() => createRuntime().start(saved, EMPTY_DIALOG)).toThrow(
+    expect(() => createRuntime().start(saved, () => EMPTY_DIALOG)).toThrow(
       /Invalid persisted traversal state/,
     );
   },

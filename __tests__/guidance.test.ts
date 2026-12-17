@@ -28,8 +28,16 @@ function runtimeFor(source: string): Runtime {
   return new Runtime().add(SOURCE, parse(source)).init();
 }
 
-function enter(runtime: Runtime, dialog = EMPTY_DIALOG): ActionBrief {
-  return actionProgress(runtime.enterArc(arc(SOURCE, "Main"), dialog));
+function enter(
+  runtime: Runtime,
+  dialog: Dialog | (() => Dialog) = EMPTY_DIALOG,
+): ActionBrief {
+  return actionProgress(
+    runtime.enterArc(
+      arc(SOURCE, "Main"),
+      typeof dialog === "function" ? dialog : () => dialog,
+    ),
+  );
 }
 
 function dialog(message: string, turn = 1): Dialog {
@@ -147,13 +155,13 @@ function Main() {
 `;
     const unused = runtimeFor(source(""));
     expect(
-      actionTerminal(unused.enterArc(arc(SOURCE, "Main"), EMPTY_DIALOG))
+      actionTerminal(unused.enterArc(arc(SOURCE, "Main"), () => EMPTY_DIALOG))
         .outcome,
     ).toBe("covered");
 
     const emitting = runtimeFor(source('$instruct("Proceed.");'));
     const failed = actionTerminal(
-      emitting.enterArc(arc(SOURCE, "Main"), EMPTY_DIALOG),
+      emitting.enterArc(arc(SOURCE, "Main"), () => EMPTY_DIALOG),
     );
     expect(failed.outcome).toBe("poisoned");
     expect(failed.issues).toContainEqual(
@@ -173,21 +181,17 @@ function Main() {
   $instruct("Second.");
 }
 `);
-    const first = enter(runtime, dialog("first"));
+    let currentDialog: Dialog = dialog("first");
+    const first = enter(runtime, () => currentDialog);
     expect(first.instructions[0]?.guidance).toBe("Use a calm tone for first.");
-    const retry = progressBrief(
-      runtime,
-      first,
-      { move: "proceed" },
-      dialog("retry", 2),
-    );
+    currentDialog = dialog("retry", 2);
+    const retry = progressBrief(runtime, first, { move: "proceed" });
     expect(retry.instructions).toEqual(first.instructions);
-    const second = progressBrief(
-      runtime,
-      retry,
-      { move: "proceed", instructions: appliedInstructions(retry) },
-      dialog("second", 3),
-    );
+    currentDialog = dialog("second", 3);
+    const second = progressBrief(runtime, retry, {
+      move: "proceed",
+      instructions: appliedInstructions(retry),
+    });
     expect(second.instructions[0]).toMatchObject({
       text: "Second.",
       guidance: "Use a firm tone for second.",
@@ -206,37 +210,34 @@ function Main() {
 }
 `;
     const runtime = runtimeFor(source);
-    const first = enter(runtime, dialog("first"));
+    let currentDialog: Dialog = dialog("first");
+    const first = enter(runtime, () => currentDialog);
     expect(first.judgments[0]?.guidance).toBe("Consider first.");
-    const calling = progressBrief(
-      runtime,
-      first,
-      { move: "proceed", judgments: { [first.judgments[0]!.id]: true } },
-      dialog("second", 2),
-    );
+    currentDialog = dialog("second", 2);
+    const calling = progressBrief(runtime, first, {
+      move: "proceed",
+      judgments: { [first.judgments[0]!.id]: true },
+    });
     expect(calling.judgments).toEqual([]);
     expect(calling.hostCalls[0]).toMatchObject({
       arguments: [7],
       guidance: "Consider second.",
     });
     const restarted = runtimeFor(source);
+    let resumedDialog: Dialog = dialog("third", 3);
     const resumed = startRun(
       restarted,
       JSON.parse(JSON.stringify(calling.traversals)) as ArcTraversalSet,
-      dialog("third", 3),
+      () => resumedDialog,
     );
     expect(resumed.hostCalls).toEqual(calling.hostCalls);
-    const accepted = progressBrief(
-      restarted,
-      resumed,
-      {
-        move: "proceed",
-        hostCalls: {
-          [resumed.hostCalls[0]!.id]: { status: "resolved", value: 7 },
-        },
+    resumedDialog = dialog("fourth", 4);
+    const accepted = progressBrief(restarted, resumed, {
+      move: "proceed",
+      hostCalls: {
+        [resumed.hostCalls[0]!.id]: { status: "resolved", value: 7 },
       },
-      dialog("fourth", 4),
-    );
+    });
     expect(accepted.hostCalls).toEqual([]);
     expect(accepted.judgments).toEqual([]);
     expect(accepted.instructions[0]).toMatchObject({
@@ -263,7 +264,7 @@ function Main() {
 }
 `);
     const initial = actionProgress(
-      runtime.enterArc(arc(SOURCE, "Main"), EMPTY_DIALOG),
+      runtime.enterArc(arc(SOURCE, "Main"), () => EMPTY_DIALOG),
     );
     const child = startRun(runtime, initial.traversals, EMPTY_DIALOG);
     expect(child.instructions[0]).toMatchObject({
@@ -322,11 +323,13 @@ function Main() {
   $instruct("Work.");
 }
 `);
-      const first = startTrigger(runtime, EMPTY_DIALOG);
+      let currentDialog = EMPTY_DIALOG;
+      const first = runtime.startTrigger([], () => currentDialog);
       expect(first.issues).toEqual([]);
       expect(first[channel]).toHaveLength(1);
       expect(first[channel][0]?.guidance).toBeUndefined();
-      const retry = runtime.progressTrigger(first, {}, dialog("retry"));
+      currentDialog = dialog("retry");
+      const retry = runtime.progressTrigger(first, {});
       expect(retry.issues).toEqual([]);
       expect(retry[channel]).toEqual(first[channel]);
       expect(enter(runtime).instructions[0]?.guidance).toEqual([
@@ -357,11 +360,9 @@ function Main() {
 `);
     const trigger = startTrigger(runtime, EMPTY_DIALOG);
     expect(trigger.judgments[0]?.guidance).toBeUndefined();
-    const matched = runtime.progressTrigger(
-      trigger,
-      { judgments: { [trigger.judgments[0]!.id]: true } },
-      EMPTY_DIALOG,
-    );
+    const matched = runtime.progressTrigger(trigger, {
+      judgments: { [trigger.judgments[0]!.id]: true },
+    });
     expect(matched.matched).toBe(arc(SOURCE, "Main"));
     const guard = startRun(runtime, matched.traversals, EMPTY_DIALOG);
     expect(guard.judgments[0]?.guidance).toBe("Stay precise.");
@@ -406,17 +407,14 @@ function Main() {
 }
 `;
       const runtime = runtimeFor(source);
-      const first = enter(runtime, dialog("original"));
+      let currentDialog: Dialog = dialog("original");
+      const first = enter(runtime, () => currentDialog);
       expect(first.hostCalls[0]).toMatchObject({
         arguments: ["Remember original."],
         guidance: "Consider original.",
       });
-      const retry = progressBrief(
-        runtime,
-        first,
-        { move: "proceed" },
-        dialog("retry", 2),
-      );
+      currentDialog = dialog("retry", 2);
+      const retry = progressBrief(runtime, first, { move: "proceed" });
       expect(retry.hostCalls).toEqual(first.hostCalls);
       const restored = JSON.parse(
         JSON.stringify(retry.traversals),

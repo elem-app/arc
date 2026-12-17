@@ -565,7 +565,7 @@ export type DialogTurn = {
   message: string;
 };
 
-/** Host-supplied dialog projection for one runtime operation. */
+/** One host projection of the history snapshot for a runtime call. */
 export type Dialog = {
   lastTurns: DialogTurn[];
   cursor: DialogCursor;

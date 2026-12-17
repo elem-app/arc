@@ -56,11 +56,9 @@ describe("hooks", () => {
           enterCount: 0,
         });
 
-        const rejected = runtime.progressTrigger(
-          brief,
-          { preferredMatch: ref },
-          EMPTY_DIALOG,
-        );
+        const rejected = runtime.progressTrigger(brief, {
+          preferredMatch: ref,
+        });
         expect(rejected.matched).toBeUndefined();
         expect(rejected.matchableArcs).toEqual([]);
         expect(rejected.traversals).toEqual([traversal]);
@@ -115,16 +113,12 @@ function Automatic() {
         sourceRef: node("metal-arc", "Metal"),
       });
 
-      const triggerOutcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          preferredMatch: metalRef,
-          judgments: {
-            [triggerBrief.judgments[0]!.id]: true,
-          },
+      const triggerOutcome = runtime.progressTrigger(triggerBrief, {
+        preferredMatch: metalRef,
+        judgments: {
+          [triggerBrief.judgments[0]!.id]: true,
         },
-        dialog,
-      );
+      });
 
       expect(triggerOutcome.matched).toEqual(metalRef);
       const matchedTraversal = triggerOutcome.traversals.find(
@@ -171,15 +165,11 @@ function Main() {
       const firstBrief = startTrigger(runtime, EMPTY_DIALOG, [seeded]);
       expect(firstBrief.observations).toHaveLength(1);
 
-      const firstOutcome = runtime.progressTrigger(
-        firstBrief,
-        {
-          observations: {
-            [firstBrief.observations[0]!.id]: { status: "unknown" },
-          },
+      const firstOutcome = runtime.progressTrigger(firstBrief, {
+        observations: {
+          [firstBrief.observations[0]!.id]: { status: "unknown" },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(firstOutcome.matched).toBeUndefined();
 
       const secondBrief = startTrigger(
@@ -212,13 +202,9 @@ function Main() {
       const triggerBrief = startTrigger(runtime, EMPTY_DIALOG);
       expect(triggerBrief.hostCalls).toHaveLength(1);
 
-      const bogus = runtime.progressTrigger(
-        triggerBrief,
-        {
-          hostCalls: { "bogus-id": { status: "resolved", value: true } },
-        },
-        EMPTY_DIALOG,
-      );
+      const bogus = runtime.progressTrigger(triggerBrief, {
+        hostCalls: { "bogus-id": { status: "resolved", value: true } },
+      });
       expect(bogus.issues).toEqual([
         expect.objectContaining({
           kind: "invalid-report",
@@ -226,19 +212,15 @@ function Main() {
         }),
       ]);
 
-      const accepted = runtime.progressTrigger(
-        triggerBrief,
-        {
-          hostCalls: {
-            [triggerBrief.hostCalls[0]!.id]: { status: "resolved", value: 11 },
-          },
+      const accepted = runtime.progressTrigger(triggerBrief, {
+        hostCalls: {
+          [triggerBrief.hostCalls[0]!.id]: { status: "resolved", value: 11 },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(accepted.matched).toEqual(arc("trigger-host-id-arc", "Main"));
     });
 
-    it("re-evaluates triggers against the latest dialog passed to progressTrigger", () => {
+    it("evaluates newly reached trigger reads against the refreshed dialog", () => {
       const document = parse(`
 "arc";
 
@@ -261,18 +243,16 @@ function Main() {
         lastTurns: [{ role: "user", message: "later now" }],
       };
 
-      const brief = startTrigger(runtime, firstDialog);
+      let currentDialog = firstDialog;
+      const brief = runtime.startTrigger([], () => currentDialog);
       expect(brief.judgments).toHaveLength(1);
 
-      const outcome = runtime.progressTrigger(
-        brief,
-        {
-          judgments: {
-            [brief.judgments[0]!.id]: true,
-          },
+      currentDialog = secondDialog;
+      const outcome = runtime.progressTrigger(brief, {
+        judgments: {
+          [brief.judgments[0]!.id]: true,
         },
-        secondDialog,
-      );
+      });
 
       expect(outcome.matched).toEqual(arc("trigger-dialog-arc", "Main"));
     });
@@ -342,18 +322,14 @@ function Main() {
       };
       const triggerBrief = startTrigger(runtime, dialog);
 
-      const outcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          observations: {
-            [triggerBrief.observations[0]!.id]: {
-              status: "resolved",
-              value: "metal",
-            },
+      const outcome = runtime.progressTrigger(triggerBrief, {
+        observations: {
+          [triggerBrief.observations[0]!.id]: {
+            status: "resolved",
+            value: "metal",
           },
         },
-        dialog,
-      );
+      });
 
       expect(outcome.matched).toEqual(arc("trigger-arc", "Main"));
       const matched = outcome.traversals.find((t) => t.ref === outcome.matched);
@@ -382,15 +358,11 @@ function Main() {
       };
       const triggerBrief = startTrigger(runtime, dialog);
 
-      const outcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          observations: {
-            [triggerBrief.observations[0]!.id]: { status: "unknown" },
-          },
+      const outcome = runtime.progressTrigger(triggerBrief, {
+        observations: {
+          [triggerBrief.observations[0]!.id]: { status: "unknown" },
         },
-        dialog,
-      );
+      });
 
       expect(outcome.matched).toBeUndefined();
       expect(
@@ -438,13 +410,9 @@ function Main() {
         ),
       ).toEqual(["user mentions music for the first time"]);
 
-      const firstOutcome = runtime.progressTrigger(
-        firstBrief,
-        {
-          judgments: { [firstBrief.judgments[0]!.id]: true },
-        },
-        firstDialog,
-      );
+      const firstOutcome = runtime.progressTrigger(firstBrief, {
+        judgments: { [firstBrief.judgments[0]!.id]: true },
+      });
 
       expect(
         firstOutcome.traversals.find((t) => t.ref === firstOutcome.matched)
@@ -466,17 +434,9 @@ function Main() {
         ),
       ).toEqual(["user mentions music again"]);
 
-      const secondDialog: Dialog = {
-        cursor: { user: 0, self: 0 },
-        lastTurns: [{ role: "user", message: "music again" }],
-      };
-      const secondOutcome = runtime.progressTrigger(
-        secondBrief,
-        {
-          judgments: { [secondBrief.judgments[0]!.id]: true },
-        },
-        secondDialog,
-      );
+      const secondOutcome = runtime.progressTrigger(secondBrief, {
+        judgments: { [secondBrief.judgments[0]!.id]: true },
+      });
 
       expect(
         secondOutcome.traversals.find((t) => t.ref === secondOutcome.matched)
@@ -515,18 +475,14 @@ function Second() {
         .init();
 
       const triggerBrief = startTrigger(runtime, EMPTY_DIALOG);
-      const outcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          observations: Object.fromEntries(
-            triggerBrief.observations.map((observation) => [
-              observation.id,
-              { status: "unknown" },
-            ]),
-          ),
-        },
-        EMPTY_DIALOG,
-      );
+      const outcome = runtime.progressTrigger(triggerBrief, {
+        observations: Object.fromEntries(
+          triggerBrief.observations.map((observation) => [
+            observation.id,
+            { status: "unknown" },
+          ]),
+        ),
+      });
 
       expect(outcome.matched).toBeUndefined();
       expect(outcome.deps).toEqual([
@@ -579,7 +535,7 @@ function Shared() {
         .add("shared-arc", shared)
         .init();
 
-      expect(runtime.startTrigger([], EMPTY_DIALOG).deps).toEqual([
+      expect(runtime.startTrigger([], () => EMPTY_DIALOG).deps).toEqual([
         arc("main-dependency-arc", "Main"),
         arc("intro-arc", "Intro"),
         arc("shared-arc", "Shared"),
@@ -611,7 +567,7 @@ function Second() {
         .init();
 
       const triggerBrief = startTrigger(runtime, EMPTY_DIALOG);
-      const outcome = runtime.progressTrigger(triggerBrief, {}, EMPTY_DIALOG);
+      const outcome = runtime.progressTrigger(triggerBrief, {});
 
       expect(triggerBrief.matchableArcs).toEqual([
         arc("first-arc", "First"),
@@ -684,18 +640,14 @@ function Pending() {
       expect(brief.judgments).toHaveLength(1);
       expect(brief.issues).toEqual([]);
 
-      const unmatched = runtime.progressTrigger(
-        brief,
-        { judgments: { [brief.judgments[0]!.id]: false } },
-        EMPTY_DIALOG,
-      );
+      const unmatched = runtime.progressTrigger(brief, {
+        judgments: { [brief.judgments[0]!.id]: false },
+      });
       expect(unmatched.matched).toEqual(immediateRef);
 
-      const ambiguous = runtime.progressTrigger(
-        brief,
-        { judgments: { [brief.judgments[0]!.id]: true } },
-        EMPTY_DIALOG,
-      );
+      const ambiguous = runtime.progressTrigger(brief, {
+        judgments: { [brief.judgments[0]!.id]: true },
+      });
       expect(ambiguous.matched).toBeUndefined();
       expect(ambiguous.matchableArcs).toEqual([immediateRef, pendingRef]);
       expect(ambiguous.issues).toEqual([
@@ -738,26 +690,18 @@ function Pending() {
       expect(brief.observations).toHaveLength(1);
       expect(brief.issues).toEqual([]);
 
-      const unmatched = runtime.progressTrigger(
-        brief,
-        {
-          observations: {
-            [brief.observations[0]!.id]: { status: "resolved", value: false },
-          },
+      const unmatched = runtime.progressTrigger(brief, {
+        observations: {
+          [brief.observations[0]!.id]: { status: "resolved", value: false },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(unmatched.matched).toEqual(immediateRef);
 
-      const ambiguous = runtime.progressTrigger(
-        brief,
-        {
-          observations: {
-            [brief.observations[0]!.id]: { status: "resolved", value: true },
-          },
+      const ambiguous = runtime.progressTrigger(brief, {
+        observations: {
+          [brief.observations[0]!.id]: { status: "resolved", value: true },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(ambiguous.matched).toBeUndefined();
       expect(ambiguous.matchableArcs).toEqual([immediateRef, pendingRef]);
       expect(ambiguous.issues).toEqual([
@@ -798,26 +742,18 @@ function Pending() {
       expect(brief.hostCalls).toHaveLength(1);
       expect(brief.issues).toEqual([]);
 
-      const unmatched = runtime.progressTrigger(
-        brief,
-        {
-          hostCalls: {
-            [brief.hostCalls[0]!.id]: { status: "resolved", value: false },
-          },
+      const unmatched = runtime.progressTrigger(brief, {
+        hostCalls: {
+          [brief.hostCalls[0]!.id]: { status: "resolved", value: false },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(unmatched.matched).toEqual(immediateRef);
 
-      const ambiguous = runtime.progressTrigger(
-        brief,
-        {
-          hostCalls: {
-            [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
-          },
+      const ambiguous = runtime.progressTrigger(brief, {
+        hostCalls: {
+          [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(ambiguous.matched).toBeUndefined();
       expect(ambiguous.matchableArcs).toEqual([immediateRef, pendingRef]);
       expect(ambiguous.issues).toEqual([
@@ -852,11 +788,9 @@ function Pending() {
       expect(brief.matchableArcs).toEqual([immediateRef]);
       expect(brief.judgments).toHaveLength(1);
 
-      const selected = runtime.progressTrigger(
-        brief,
-        { preferredMatch: immediateRef },
-        EMPTY_DIALOG,
-      );
+      const selected = runtime.progressTrigger(brief, {
+        preferredMatch: immediateRef,
+      });
 
       expect(selected.matched).toEqual(immediateRef);
       expect(selected.matchableArcs).toEqual([]);
@@ -890,21 +824,17 @@ function Pending() {
       expect(first.matchableArcs).toEqual([immediateRef]);
       expect(first.judgments).toHaveLength(1);
 
-      const waiting = runtime.progressTrigger(
-        first,
-        { preferredMatch: pendingRef },
-        EMPTY_DIALOG,
-      );
+      const waiting = runtime.progressTrigger(first, {
+        preferredMatch: pendingRef,
+      });
       expect(waiting.matched).toBeUndefined();
       expect(waiting.matchableArcs).toEqual([immediateRef]);
       expect(waiting.judgments).toHaveLength(1);
       expect(waiting.issues).toEqual([]);
 
-      const failed = runtime.progressTrigger(
-        waiting,
-        { judgments: { [waiting.judgments[0]!.id]: false } },
-        EMPTY_DIALOG,
-      );
+      const failed = runtime.progressTrigger(waiting, {
+        judgments: { [waiting.judgments[0]!.id]: false },
+      });
 
       expect(failed.matched).toBeUndefined();
       expect(failed.matchableArcs).toEqual([immediateRef]);
@@ -952,20 +882,16 @@ function Pending() {
       expect(first.judgments).toHaveLength(1);
       expect(first.issues).toEqual([]);
 
-      const waiting = runtime.progressTrigger(
-        first,
-        { preferredMatch: pendingRef },
-        EMPTY_DIALOG,
-      );
+      const waiting = runtime.progressTrigger(first, {
+        preferredMatch: pendingRef,
+      });
       expect(waiting.matchableArcs).toEqual([firstRef, secondRef]);
       expect(waiting.judgments).toHaveLength(1);
       expect(waiting.issues).toEqual([]);
 
-      const failed = runtime.progressTrigger(
-        waiting,
-        { judgments: { [waiting.judgments[0]!.id]: false } },
-        EMPTY_DIALOG,
-      );
+      const failed = runtime.progressTrigger(waiting, {
+        judgments: { [waiting.judgments[0]!.id]: false },
+      });
 
       expect(failed.matched).toBeUndefined();
       expect(failed.matchableArcs).toEqual([firstRef, secondRef]);
@@ -1021,13 +947,9 @@ function Second() {
         }),
       ]);
 
-      const selected = runtime.progressTrigger(
-        brief,
-        {
-          preferredMatch: arc("ambiguous-second-arc", "Second"),
-        },
-        EMPTY_DIALOG,
-      );
+      const selected = runtime.progressTrigger(brief, {
+        preferredMatch: arc("ambiguous-second-arc", "Second"),
+      });
 
       expect(selected.matched).toEqual(arc("ambiguous-second-arc", "Second"));
       expect(selected.matchableArcs).toEqual([]);
@@ -1079,16 +1001,12 @@ function Second() {
 
       // Derive each arc's seed by calling progressTrigger with a different
       // preferredMatch against the SAME stable brief.
-      const selectFirst = runtime.progressTrigger(
-        brief,
-        { preferredMatch: firstRef },
-        EMPTY_DIALOG,
-      );
-      const selectSecond = runtime.progressTrigger(
-        brief,
-        { preferredMatch: secondRef },
-        EMPTY_DIALOG,
-      );
+      const selectFirst = runtime.progressTrigger(brief, {
+        preferredMatch: firstRef,
+      });
+      const selectSecond = runtime.progressTrigger(brief, {
+        preferredMatch: secondRef,
+      });
 
       // Each probe selects its own arc, entered exactly once.
       expect(selectFirst.matched).toEqual(firstRef);
@@ -1114,11 +1032,9 @@ function Second() {
 
       // Independence + non-mutation: re-deriving First's seed AFTER deriving
       // Second's yields an identical result, and the source brief is unchanged.
-      const selectFirstAgain = runtime.progressTrigger(
-        brief,
-        { preferredMatch: firstRef },
-        EMPTY_DIALOG,
-      );
+      const selectFirstAgain = runtime.progressTrigger(brief, {
+        preferredMatch: firstRef,
+      });
       expect(selectFirstAgain).toEqual(selectFirst);
       expect(brief.matchableArcs).toEqual([firstRef, secondRef]);
     });
@@ -1155,33 +1071,25 @@ function Main() {
       expect(firstBrief.judgments).toHaveLength(1);
       expect(firstBrief.observations).toHaveLength(0);
 
-      const secondBrief = runtime.progressTrigger(
-        firstBrief,
-        {
-          judgments: {
-            [firstBrief.judgments[0]!.id]: true,
-          },
+      const secondBrief = runtime.progressTrigger(firstBrief, {
+        judgments: {
+          [firstBrief.judgments[0]!.id]: true,
         },
-        dialog,
-      );
+      });
 
       expect(secondBrief.matched).toBeUndefined();
       expect(secondBrief.judgments).toHaveLength(0);
       expect(secondBrief.observations).toHaveLength(1);
       expect(secondBrief.matchableArcs).toEqual([]);
 
-      const thirdBrief = runtime.progressTrigger(
-        secondBrief,
-        {
-          observations: {
-            [secondBrief.observations[0]!.id]: {
-              status: "resolved",
-              value: "metal",
-            },
+      const thirdBrief = runtime.progressTrigger(secondBrief, {
+        observations: {
+          [secondBrief.observations[0]!.id]: {
+            status: "resolved",
+            value: "metal",
           },
         },
-        dialog,
-      );
+      });
 
       // The observation write dials the consultation back, releasing the judge
       // pin: the judgment re-poses under the freshly derived route (its
@@ -1190,15 +1098,11 @@ function Main() {
       expect(thirdBrief.judgments).toHaveLength(1);
       expect(thirdBrief.observations).toHaveLength(0);
 
-      const finalBrief = runtime.progressTrigger(
-        thirdBrief,
-        {
-          judgments: {
-            [thirdBrief.judgments[0]!.id]: true,
-          },
+      const finalBrief = runtime.progressTrigger(thirdBrief, {
+        judgments: {
+          [thirdBrief.judgments[0]!.id]: true,
         },
-        dialog,
-      );
+      });
 
       expect(finalBrief.matched).toEqual(arc("nested-trigger-arc", "Main"));
       expect(finalBrief.judgments).toEqual([]);
@@ -2336,13 +2240,17 @@ function Main() {
 
     it("evaluates the entered node's guard against the acknowledging dialog", () => {
       const { runtime, seeded } = guardedChildRuntime();
-      const transition = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const transition = actionProgress(
+        runtime.start([seeded], () => currentDialog),
+      );
       expect(transition.transition).toBeDefined();
 
       // The ack dialog satisfies the guard even though the dialog that produced
       // the transition would not have.
+      currentDialog = GO_DIALOG;
       const work = actionProgress(
-        runtime.progress(transition, { move: "proceed" }, GO_DIALOG),
+        runtime.progress(transition, { move: "proceed" }),
       );
       expect(work.transition).toBeUndefined();
       expect(work.instructions.map((item) => item.text)).toEqual([
@@ -2352,12 +2260,14 @@ function Main() {
 
     it("skips the entered node when the acknowledging dialog fails its guard", () => {
       const { runtime, seeded } = guardedChildRuntime();
-      const transition = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const transition = actionProgress(
+        runtime.start([seeded], () => EMPTY_DIALOG),
+      );
 
       // Guard skips under the (empty) ack dialog; the child's exit is the next
       // transition, and Main continues past it only after that acknowledgment.
       const exit = actionProgress(
-        runtime.progress(transition, { move: "proceed" }, EMPTY_DIALOG),
+        runtime.progress(transition, { move: "proceed" }),
       );
       expect(exit.transition?.exited).toEqual([
         node("transition-entry-arc", "Main.Child"),
@@ -2367,9 +2277,7 @@ function Main() {
       );
       expect(exit.transition?.hostParams).toBeUndefined();
 
-      const after = actionProgress(
-        runtime.progress(exit, { move: "proceed" }, EMPTY_DIALOG),
-      );
+      const after = actionProgress(runtime.progress(exit, { move: "proceed" }));
       expect(after.instructions.map((item) => item.text)).toEqual([
         "after child",
       ]);
@@ -3118,25 +3026,19 @@ it("cell.enum-invalid preserves an accepted trigger candidate while retrying an 
   const rank = work.find((item) => item.cell === "rank")!;
   const level = work.find((item) => item.cell === "level")!;
   expect(level.meta).toEqual({ type: "rangedInt", min: 1, max: 3 });
-  const second = runtime.progressTrigger(
-    first,
-    {
-      observations: {
-        [rank.id]: { status: "resolved", value: "missing" },
-        [level.id]: { status: "resolved", value: 3 },
-      },
+  const second = runtime.progressTrigger(first, {
+    observations: {
+      [rank.id]: { status: "resolved", value: "missing" },
+      [level.id]: { status: "resolved", value: 3 },
     },
-    EMPTY_DIALOG,
-  );
+  });
   expect(second.issues).toContainEqual(
     expect.objectContaining({ kind: "invalid-item", briefId: rank.id }),
   );
   expect(second.observations.map((item) => item.id)).toEqual([rank.id]);
   expect(second.matchableArcs).toEqual([arc("trigger-values", "Level")]);
-  const matched = runtime.progressTrigger(
-    second,
-    { observations: { [rank.id]: { status: "resolved", value: "low" } } },
-    EMPTY_DIALOG,
-  );
+  const matched = runtime.progressTrigger(second, {
+    observations: { [rank.id]: { status: "resolved", value: "low" } },
+  });
   expect(matched.matched).toBe(arc("trigger-values", "Level"));
 });

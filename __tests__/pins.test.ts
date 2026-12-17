@@ -132,7 +132,7 @@ function Main() {
 
       const runtime = new Runtime().add("artifact-host-path", document).init();
       const first = actionProgress(
-        runtime.enterArc(arc("artifact-host-path", "Main"), EMPTY_DIALOG),
+        runtime.enterArc(arc("artifact-host-path", "Main"), () => EMPTY_DIALOG),
       );
       expect(first.hostCalls).toHaveLength(1);
       expect(first.hostCalls[0]).toMatchObject({
@@ -570,7 +570,7 @@ function Main() {
       const restarted = new Runtime()
         .add("pin-corrupt-restore-arc", parse(source))
         .init();
-      expect(() => restarted.start(restored, EMPTY_DIALOG)).toThrow(
+      expect(() => restarted.start(restored, () => EMPTY_DIALOG)).toThrow(
         /pin contains a non-finite number/i,
       );
     });
@@ -740,7 +740,8 @@ function Main() {
       );
       seeded.phase = "entered";
 
-      const first = startRun(runtime, [seeded], EMPTY_DIALOG);
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(first.judgments).toHaveLength(1);
 
       // The dialog advanced two turns while the walk was suspended. The
@@ -750,23 +751,17 @@ function Main() {
         cursor: { user: 2, self: 2 },
         lastTurns: [{ role: "user", message: "still here" }],
       };
-      const second = progressBrief(
-        runtime,
-        first,
-        { move: "proceed", judgments: { [first.judgments[0]!.id]: true } },
-        later,
-      );
+      currentDialog = later;
+      const second = progressBrief(runtime, first, {
+        move: "proceed",
+        judgments: { [first.judgments[0]!.id]: true },
+      });
       expect(second.judgments).toHaveLength(0);
       expect(second.instructions.map((item) => item.text)).toEqual(["gone"]);
-      const third = progressBrief(
-        runtime,
-        second,
-        {
-          move: "proceed",
-          instructions: appliedInstructions(second),
-        },
-        later,
-      );
+      const third = progressBrief(runtime, second, {
+        move: "proceed",
+        instructions: appliedInstructions(second),
+      });
       expect(third.instructions.map((item) => item.text)).toEqual(["tail"]);
     });
   });
@@ -911,22 +906,18 @@ function Main() {
 
       // The retry round-trip seeks the consultation: the answered judge stays
       // pinned and only the newly reached judge poses.
-      const second = runtime.progressTrigger(
-        first,
-        { judgments: { [first.judgments[0]!.id]: true } },
-        dialog,
-      );
+      const second = runtime.progressTrigger(first, {
+        judgments: { [first.judgments[0]!.id]: true },
+      });
       expect(
         second.judgments.map((item) =>
           renderSemanticTextForTest(item.question),
         ),
       ).toEqual(["about metal"]);
 
-      const matched = runtime.progressTrigger(
-        second,
-        { judgments: { [second.judgments[0]!.id]: true } },
-        dialog,
-      );
+      const matched = runtime.progressTrigger(second, {
+        judgments: { [second.judgments[0]!.id]: true },
+      });
       expect(matched.matched).toEqual(arc("pin-trigger-seek-arc", "Main"));
     });
 
@@ -977,14 +968,10 @@ function Eager() {
       // Answer only the eager candidate, and send the still-blocked gated arc
       // as the preferred match: Eager turns terminal-matched, the preference
       // is retained on the chain, and only the gated judge re-poses.
-      const second = runtime.progressTrigger(
-        first,
-        {
-          preferredMatch: arc("pin-trigger-gated-arc", "Gated"),
-          judgments: { [eagerJudgment.id]: true },
-        },
-        dialog,
-      );
+      const second = runtime.progressTrigger(first, {
+        preferredMatch: arc("pin-trigger-gated-arc", "Gated"),
+        judgments: { [eagerJudgment.id]: true },
+      });
       expect(second.matched).toBeUndefined();
       expect(second.matchableArcs).toEqual([
         arc("pin-trigger-eager-arc", "Eager"),
@@ -998,11 +985,9 @@ function Eager() {
       // The gated answer makes both matchable. The terminal Eager candidate
       // was not re-run (its judge never re-posed), and the retained preferred
       // match selects Gated without re-sending it.
-      const matched = runtime.progressTrigger(
-        second,
-        { judgments: { [gatedJudgment.id]: true } },
-        dialog,
-      );
+      const matched = runtime.progressTrigger(second, {
+        judgments: { [gatedJudgment.id]: true },
+      });
       expect(matched.matched).toEqual(arc("pin-trigger-gated-arc", "Gated"));
     });
 
@@ -1036,11 +1021,9 @@ function Open() {
           "terminal candidate ready",
       )!;
 
-      const second = runtime.progressTrigger(
-        first,
-        { judgments: { [terminalJudgment.id]: true } },
-        EMPTY_DIALOG,
-      );
+      const second = runtime.progressTrigger(first, {
+        judgments: { [terminalJudgment.id]: true },
+      });
 
       expect(second.matched).toBeUndefined();
       expect(second.matchableArcs).toEqual([arc(source, "Terminal")]);
@@ -1050,7 +1033,7 @@ function Open() {
         ),
       ).toEqual(["open candidate ready"]);
 
-      const third = runtime.progressTrigger(second, {}, EMPTY_DIALOG);
+      const third = runtime.progressTrigger(second, {});
 
       expect(third.matched).toBeUndefined();
       expect(third.matchableArcs).toEqual([arc(source, "Terminal")]);
@@ -1058,11 +1041,9 @@ function Open() {
         third.judgments.map((item) => renderSemanticTextForTest(item.question)),
       ).toEqual(["open candidate ready"]);
 
-      const selected = runtime.progressTrigger(
-        third,
-        { judgments: { [third.judgments[0]!.id]: false } },
-        EMPTY_DIALOG,
-      );
+      const selected = runtime.progressTrigger(third, {
+        judgments: { [third.judgments[0]!.id]: false },
+      });
       expect(selected.matched).toEqual(arc(source, "Terminal"));
     });
 
@@ -1076,11 +1057,9 @@ function Open() {
       };
 
       const first = startTrigger(runtime, dialog);
-      const second = runtime.progressTrigger(
-        first,
-        { judgments: { [first.judgments[0]!.id]: false } },
-        dialog,
-      );
+      const second = runtime.progressTrigger(first, {
+        judgments: { [first.judgments[0]!.id]: false },
+      });
       // The candidate is terminal-unmatched on this chain: nothing re-poses.
       expect(second.judgments).toHaveLength(0);
       expect(second.matchableArcs).toEqual([]);

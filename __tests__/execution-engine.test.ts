@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "../src/parser/index.js";
 import { resumePath } from "../src/runtime/execute.js";
 import type { SegFrame } from "../src/runtime/seg.js";
-import type { ElementId, Statement } from "../src/types/index.js";
+import type { Dialog, ElementId, Statement } from "../src/types/index.js";
 import {
   appliedInstructions,
   arc,
@@ -932,27 +932,24 @@ function Main() {
       const seeded = runtime.newTraversal(arc("nested-point5-arc", "Main"));
       seeded.phase = "entered";
 
-      const first = startRun(runtime, [seeded], {
+      let currentDialog: Dialog = {
         cursor: { user: 0, self: 0 },
         lastTurns: [],
-      });
+      };
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(first.active).toEqual(node("nested-point5-arc", "Main.Child"));
 
       // The dialog advances, but dialog advancement alone is not a state
       // change: the enter's read-set diff sees nothing moved, the caller
       // advances past it, and the gated branch never re-fires — Main
       // completes without "noticed".
-      const second = progressTerminal(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "a" },
-          },
+      currentDialog = { cursor: { user: 1, self: 1 }, lastTurns: [] };
+      const second = progressTerminal(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "a" },
         },
-        { cursor: { user: 1, self: 1 }, lastTurns: [] },
-      );
+      });
       expect("instructions" in second).toBe(false);
       expect(rootTraversal(second).phase).toBe("completed");
     });
@@ -1459,10 +1456,11 @@ function Main() {
       seeded.phase = "entered";
 
       // Start at cursor {0,0}: the ancestor branch is false (0 >= 1), Child blocks.
-      const first = startRun(runtime, [seeded], {
+      let currentDialog: Dialog = {
         cursor: { user: 0, self: 0 },
         lastTurns: [],
-      });
+      };
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(first.active).toEqual(node("point5-arc", "Main.Child"));
       expect(first.instructions).toEqual([]);
 
@@ -1472,17 +1470,13 @@ function Main() {
       // ancestor branch keeps the walk's pinned cursor read and Main completes
       // without the ancestor instruction. Per-turn reactivity belongs to
       // trigger consultations, not to suspended body walks.
-      const second = progressTerminal(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "a" },
-          },
+      currentDialog = { cursor: { user: 1, self: 1 }, lastTurns: [] };
+      const second = progressTerminal(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "a" },
         },
-        { cursor: { user: 1, self: 1 }, lastTurns: [] },
-      );
+      });
       expect("instructions" in second).toBe(false);
       expect(rootTraversal(second).phase).toBe("completed");
     });
@@ -1571,19 +1565,12 @@ function Main() {
         cursor: { user: 0, self: 0 },
         lastTurns: [{ role: "user", message: "what music are you into?" }],
       });
-      const triggerOutcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          preferredMatch: arc("metal-arc", "Metal"),
-          judgments: {
-            [triggerBrief.judgments[0]!.id]: true,
-          },
+      const triggerOutcome = runtime.progressTrigger(triggerBrief, {
+        preferredMatch: arc("metal-arc", "Metal"),
+        judgments: {
+          [triggerBrief.judgments[0]!.id]: true,
         },
-        {
-          cursor: { user: 0, self: 0 },
-          lastTurns: [{ role: "user", message: "what music are you into?" }],
-        },
-      );
+      });
 
       const brief = startRun(runtime, triggerOutcome.traversals, {
         cursor: { user: 0, self: 0 },
@@ -1830,7 +1817,6 @@ function Main() {
         {
           preferredMatch: arc("retry-arc", "Main"),
         },
-        EMPTY_DIALOG,
       );
       const firstBrief = startRun(runtime, firstOutcome.traversals, {
         cursor: { user: 0, self: 0 },
@@ -1847,7 +1833,6 @@ function Main() {
       const restartedOutcome = runtime.progressTrigger(
         startTrigger(runtime, EMPTY_DIALOG, deflected.traversals),
         { preferredMatch: arc("retry-arc", "Main") },
-        EMPTY_DIALOG,
       );
       const restartedBrief = startRun(runtime, restartedOutcome.traversals, {
         cursor: { user: 0, self: 0 },
@@ -1880,7 +1865,6 @@ function Main() {
         {
           preferredMatch: arc("covered-arc", "Main"),
         },
-        EMPTY_DIALOG,
       );
       const firstCoveredBrief = startRun(
         coveredRuntime,
@@ -1924,7 +1908,6 @@ function Main() {
           completedCoveredBrief.traversals,
         ),
         { preferredMatch: arc("covered-arc", "Main") },
-        EMPTY_DIALOG,
       );
       const restartedCoveredBrief = startRun(
         coveredRuntime,
@@ -1959,7 +1942,6 @@ function Main() {
       const firstOutcome = runtime.progressTrigger(
         startTrigger(runtime, EMPTY_DIALOG),
         { preferredMatch: arc("suspend-reenter-arc", "Main") },
-        EMPTY_DIALOG,
       );
       const firstBrief = startRun(runtime, firstOutcome.traversals, {
         cursor: { user: 0, self: 0 },
@@ -1978,7 +1960,6 @@ function Main() {
           arcRefs: [arc("suspend-reenter-arc", "Main")],
         }),
         { preferredMatch: arc("suspend-reenter-arc", "Main") },
-        EMPTY_DIALOG,
       );
       const restartedRoot = restarted.traversals.find(
         (item) => item.ref === arc("suspend-reenter-arc", "Main"),

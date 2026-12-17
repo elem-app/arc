@@ -127,7 +127,7 @@ describe("Struct host parameters", () => {
     expect(validateHostModuleSpec(spec)).toEqual([]);
     expect(
       actionProgress(
-        runtimeFor(spec, "Host.$call();").enterArc(REF, EMPTY_DIALOG),
+        runtimeFor(spec, "Host.$call();").enterArc(REF, () => EMPTY_DIALOG),
       ).hostCalls[0]!.arguments,
     ).toEqual([]);
   });
@@ -318,7 +318,7 @@ describe("Struct host parameters", () => {
       .add(SOURCE, document('Host.$call({ nested: { color: "red" } });'))
       .init();
     expect(
-      actionProgress(runtime.enterArc(REF, EMPTY_DIALOG)).hostCalls[0]!
+      actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG)).hostCalls[0]!
         .arguments,
     ).toEqual([{ nested: { color: "red" } }]);
   });
@@ -469,7 +469,7 @@ describe("Struct host parameters", () => {
         actionProgress(
           runtimeFor(declaration, `Host.$call(${source});`).enterArc(
             REF,
-            EMPTY_DIALOG,
+            () => EMPTY_DIALOG,
           ),
         ).hostCalls[0]!.arguments,
       ).toEqual([
@@ -483,7 +483,7 @@ describe("Struct host parameters", () => {
     ])
       expect(
         actionProgress(
-          runtimeFor(spec, "Host.$call({});").enterArc(REF, EMPTY_DIALOG),
+          runtimeFor(spec, "Host.$call({});").enterArc(REF, () => EMPTY_DIALOG),
         ).hostCalls[0]!.arguments,
       ).toEqual([{}]);
   });
@@ -512,7 +512,7 @@ describe("Struct host parameters", () => {
         const result = runtimeFor(
           spec,
           `let color = Str(); color.$set("${color}"); Host.$call({ color: color, count: 1 });`,
-        ).enterArc(REF, EMPTY_DIALOG);
+        ).enterArc(REF, () => EMPTY_DIALOG);
         if (color === "red")
           expect(actionProgress(result).hostCalls).toHaveLength(1);
         else {
@@ -555,7 +555,7 @@ describe("Struct host parameters", () => {
       'Host.$call({ rows: [{ pair: [0, Artifact("notes/a.md")] }], tuple: [{ flag: true }, [2, 3]], context: { text: `Ask ${user}`, cursor: Dialog.cursor }, kind: "k", type: "t", observeAs: "o", hostParams: "h", toString: "s" });',
     );
     expect(
-      actionProgress(runtime.enterArc(REF, EMPTY_DIALOG)).hostCalls[0]!
+      actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG)).hostCalls[0]!
         .arguments,
     ).toEqual([
       {
@@ -712,7 +712,7 @@ describe("Struct host parameters", () => {
         const spec = normalized(wrap(ownSpec)) as HostModuleSpec;
         const body = `Host.$call(${wrapSource});`;
         const first = actionProgress(
-          runtimeFor(spec, body).enterArc(REF, EMPTY_DIALOG),
+          runtimeFor(spec, body).enterArc(REF, () => EMPTY_DIALOG),
         );
         expect(first.hostCalls[0]!.arguments).toEqual([rendered]);
         expect(
@@ -770,18 +770,14 @@ describe("Struct host parameters", () => {
         `this.effects = () => { Host.$call(${source}); };`,
       ]) {
         const runtime = runtimeFor(declaration, body);
-        const brief = actionProgress(runtime.enterArc(REF, EMPTY_DIALOG));
+        const brief = actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG));
         expect(brief.hostCalls[0]!.arguments).toEqual([expected]);
-        const done = runtime.progress(
-          brief,
-          {
-            move: "proceed",
-            hostCalls: {
-              [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
-            },
+        const done = runtime.progress(brief, {
+          move: "proceed",
+          hostCalls: {
+            [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
           },
-          EMPTY_DIALOG,
-        );
+        });
         expect(done.issues).toEqual([]);
         expect(done.canProgress).toBe(false);
       }
@@ -789,18 +785,14 @@ describe("Struct host parameters", () => {
         declaration,
         `this.trigger = () => Host.call(${source});`,
       );
-      const brief = runtime.startTrigger([], EMPTY_DIALOG);
+      const brief = runtime.startTrigger([], () => EMPTY_DIALOG);
       expect(brief.hostCalls[0]!.arguments).toEqual([expected]);
       expect(
-        runtime.progressTrigger(
-          brief,
-          {
-            hostCalls: {
-              [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
-            },
+        runtime.progressTrigger(brief, {
+          hostCalls: {
+            [brief.hostCalls[0]!.id]: { status: "resolved", value: true },
           },
-          EMPTY_DIALOG,
-        ).issues,
+        }).issues,
       ).toEqual([]);
     }
   });
@@ -818,7 +810,7 @@ describe("Struct host parameters", () => {
       ]) {
         const result = runtimeFor(declaration, body).enterArc(
           REF,
-          EMPTY_DIALOG,
+          () => EMPTY_DIALOG,
         );
         expect(result.issues).toContainEqual(
           expect.objectContaining({
@@ -833,7 +825,7 @@ describe("Struct host parameters", () => {
     const result = runtimeFor(
       declaration,
       'this.trigger = () => Host.call({ title: "x", limit: 1 / 0 });',
-    ).startTrigger([], EMPTY_DIALOG);
+    ).startTrigger([], () => EMPTY_DIALOG);
     expect(result.hostCalls).toEqual([]);
     expect(result.issues).toContainEqual(
       expect.objectContaining({ reasonCode: "invalid-host-argument" }),
@@ -861,9 +853,9 @@ describe("Struct host parameters", () => {
         `this.effects = () => { Host.$call(${source}); };`,
       ]) {
         const runtime = runtimeFor(spec, body);
-        const first = actionProgress(runtime.enterArc(REF, EMPTY_DIALOG));
+        const first = actionProgress(runtime.enterArc(REF, () => EMPTY_DIALOG));
         const retry = actionProgress(
-          runtime.progress(first, { move: "proceed" }, EMPTY_DIALOG),
+          runtime.progress(first, { move: "proceed" }),
         );
         expect(retry.hostCalls).toEqual(first.hostCalls);
         const restarted = runtimeFor(spec, body);
@@ -873,14 +865,10 @@ describe("Struct host parameters", () => {
           EMPTY_DIALOG,
         );
         expect(replay.hostCalls).toEqual(first.hostCalls);
-        const done = restarted.progress(
-          replay,
-          {
-            move: "proceed",
-            hostCalls: { [replay.hostCalls[0]!.id]: { status: "resolved" } },
-          },
-          EMPTY_DIALOG,
-        );
+        const done = restarted.progress(replay, {
+          move: "proceed",
+          hostCalls: { [replay.hostCalls[0]!.id]: { status: "resolved" } },
+        });
         expect(done.issues).toEqual([]);
         expect(done.canProgress).toBe(false);
         const original = first.hostCalls[0]!.arguments[0];
@@ -916,7 +904,7 @@ describe("Struct host parameters", () => {
     });
     const body = 'Host.$call({ rows: [{ name: "x" }], pair: [{ count: 1 }] });';
     const first = actionProgress(
-      runtimeFor(spec, body).enterArc(REF, EMPTY_DIALOG),
+      runtimeFor(spec, body).enterArc(REF, () => EMPTY_DIALOG),
     );
     for (const value of [
       { rows: [], pair: [{ count: 1 }] },

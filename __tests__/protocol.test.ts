@@ -178,15 +178,11 @@ function Outside() {
       expect(brief.observations).toHaveLength(1);
       expect(brief.judgments).toEqual([]);
 
-      const next = runtime.progressTrigger(
-        brief,
-        {
-          observations: {
-            [brief.observations[0]!.id]: { status: "resolved", value: "metal" },
-          },
+      const next = runtime.progressTrigger(brief, {
+        observations: {
+          [brief.observations[0]!.id]: { status: "resolved", value: "metal" },
         },
-        EMPTY_DIALOG,
-      );
+      });
 
       expect(next.matched).toEqual(scopedRef);
       expect(
@@ -205,7 +201,7 @@ function Main() {}
       const runtime = new Runtime().add("start-phase-arc", document).init();
       const dormant = runtime.newTraversal(arc("start-phase-arc", "Main"));
 
-      expect(() => runtime.start([dormant], EMPTY_DIALOG)).toThrow(
+      expect(() => runtime.start([dormant], () => EMPTY_DIALOG)).toThrow(
         /must be "entered"/,
       );
     });
@@ -408,11 +404,9 @@ function Main() {
       payloadObject(payloadObject(brief.judgments[0]!.hostParams).consumer).id =
         "mutated";
 
-      const next = runtime.progressTrigger(
-        brief,
-        { judgments: { [brief.judgments[0]!.id]: true } },
-        EMPTY_DIALOG,
-      );
+      const next = runtime.progressTrigger(brief, {
+        judgments: { [brief.judgments[0]!.id]: true },
+      });
 
       expect(next.matched).toBe(arc("trigger-clone-arc", "Main"));
       expect(next.traversals[0]?.phase).toBe("entered");
@@ -439,17 +433,17 @@ function Main() {
 
       const triggerBrief = startTrigger(runtime, EMPTY_DIALOG);
       const triggerClone = JSON.parse(JSON.stringify(triggerBrief));
-      expect(() =>
-        runtime.progressTrigger(triggerClone, {}, EMPTY_DIALOG),
-      ).toThrow(/Unknown trigger brief/);
+      expect(() => runtime.progressTrigger(triggerClone, {})).toThrow(
+        /Unknown trigger brief/,
+      );
 
       const seeded = runtime.newTraversal(arc("brief-identity-arc", "Main"));
       seeded.phase = "entered";
       const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
       const clone = JSON.parse(JSON.stringify(brief));
-      expect(() =>
-        runtime.progress(clone, { move: "proceed" }, EMPTY_DIALOG),
-      ).toThrow(/Unknown action brief/);
+      expect(() => runtime.progress(clone, { move: "proceed" })).toThrow(
+        /Unknown action brief/,
+      );
     });
   });
 
@@ -697,17 +691,10 @@ function Main() {
         cursor: { user: 0, self: 0 },
         lastTurns: [{ role: "user", message: "music" }],
       });
-      const triggerOutcome = runtime.progressTrigger(
-        triggerBrief,
-        {
-          preferredMatch: arc("metal-arc", "Metal"),
-          judgments: { [triggerBrief.judgments[0]!.id]: true },
-        },
-        {
-          cursor: { user: 0, self: 0 },
-          lastTurns: [{ role: "user", message: "music" }],
-        },
-      );
+      const triggerOutcome = runtime.progressTrigger(triggerBrief, {
+        preferredMatch: arc("metal-arc", "Metal"),
+        judgments: { [triggerBrief.judgments[0]!.id]: true },
+      });
       const brief = startRun(runtime, triggerOutcome.traversals, {
         cursor: { user: 0, self: 0 },
         lastTurns: [],
@@ -788,16 +775,9 @@ function Main() {
         lastTurns: [{ role: "user", message: "music" }],
       });
 
-      const unknownArc = runtime.progressTrigger(
-        triggerBrief,
-        {
-          preferredMatch: arc("nonexistent", "Nope"),
-        },
-        {
-          cursor: { user: 0, self: 0 },
-          lastTurns: [{ role: "user", message: "music" }],
-        },
-      );
+      const unknownArc = runtime.progressTrigger(triggerBrief, {
+        preferredMatch: arc("nonexistent", "Nope"),
+      });
       expect(unknownArc.issues).toEqual([
         expect.objectContaining({
           kind: "invalid-report",
@@ -805,16 +785,9 @@ function Main() {
         }),
       ]);
 
-      const bogusJudgment = runtime.progressTrigger(
-        triggerBrief,
-        {
-          judgments: { "bogus-id": true },
-        },
-        {
-          cursor: { user: 0, self: 0 },
-          lastTurns: [{ role: "user", message: "music" }],
-        },
-      );
+      const bogusJudgment = runtime.progressTrigger(triggerBrief, {
+        judgments: { "bogus-id": true },
+      });
       expect(bogusJudgment.issues).toEqual([
         expect.objectContaining({
           kind: "invalid-report",
@@ -1104,7 +1077,7 @@ function Main() {
         )
         .init();
       const first = actionProgress(
-        runtime.enterArc(arc("artifact-host-flow", "Main"), EMPTY_DIALOG),
+        runtime.enterArc(arc("artifact-host-flow", "Main"), () => EMPTY_DIALOG),
       );
       const callId = first.hostCalls[0]!.id;
       const rejected = progressBrief(runtime, first, {
@@ -1156,26 +1129,22 @@ function Main() {
       const structuralCall = actionProgress(
         structuralRuntime.enterArc(
           arc("artifact-struct-set", "Main"),
-          EMPTY_DIALOG,
+          () => EMPTY_DIALOG,
         ),
       );
       const structuralRetry = actionProgress(
-        structuralRuntime.progress(
-          structuralCall,
-          {
-            move: "proceed",
-            hostCalls: {
-              [structuralCall.hostCalls[0]!.id]: {
-                status: "resolved",
-                value: {
-                  kind: "artifact",
-                  path: "structural.md",
-                },
+        structuralRuntime.progress(structuralCall, {
+          move: "proceed",
+          hostCalls: {
+            [structuralCall.hostCalls[0]!.id]: {
+              status: "resolved",
+              value: {
+                kind: "artifact",
+                path: "structural.md",
               },
             },
           },
-          EMPTY_DIALOG,
-        ),
+        }),
       );
       expect(structuralRetry.hostCalls[0]?.id).toBe(
         structuralCall.hostCalls[0]!.id,
@@ -1721,11 +1690,7 @@ function Main() {
       seeded.phase = "entered";
       const brief = startRun(runtime, [seeded], EMPTY_DIALOG);
 
-      const poisoned = runtime.progress(
-        brief,
-        { move: "poison" },
-        EMPTY_DIALOG,
-      );
+      const poisoned = runtime.progress(brief, { move: "poison" });
 
       expect(rootTraversal(poisoned).phase).toBe("poisoned");
       expect(poisoned.canProgress).toBe(false);
@@ -1786,11 +1751,9 @@ function Good() {
         node("trigger-poison-arc", "Good"),
       );
 
-      const matched = runtime.progressTrigger(
-        brief,
-        { judgments: { [brief.judgments[0]!.id]: true } },
-        dialog,
-      );
+      const matched = runtime.progressTrigger(brief, {
+        judgments: { [brief.judgments[0]!.id]: true },
+      });
       expect(matched.matched).toEqual(arc("trigger-poison-arc", "Good"));
 
       // The poisoned candidate is barred from later trigger rounds.
@@ -1860,7 +1823,7 @@ function Main() {
       lastTurns: [{ role: "user", message: "go ahead" }],
     };
 
-    function pendingHostCallFixture() {
+    function pendingHostCallFixture(project = () => EMPTY_DIALOG) {
       const source = `
 "arc";
 import Memoir from "host:memoir";
@@ -1879,7 +1842,7 @@ function Main() {
       return {
         source,
         runtime,
-        brief: startRun(runtime, [traversal], EMPTY_DIALOG),
+        brief: startRun(runtime, [traversal], project),
       };
     }
 
@@ -1900,7 +1863,10 @@ function Main() {
     }
 
     it("round-trips a captured host call with the same id and inputs", () => {
-      const { source, runtime, brief } = pendingHostCallFixture();
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const { source, runtime, brief } = pendingHostCallFixture(
+        () => currentDialog,
+      );
       expect(brief.hostCalls[0]).toMatchObject({
         arguments: [
           [
@@ -1911,18 +1877,14 @@ function Main() {
         hostParams: { route: "primary" },
       });
 
-      const retry = progressBrief(
-        runtime,
-        brief,
-        { move: "proceed" },
-        {
-          cursor: { user: 1, self: 1 },
-          lastTurns: [
-            { role: "user", message: "different" },
-            { role: "self", message: "dialog" },
-          ],
-        },
-      );
+      currentDialog = {
+        cursor: { user: 1, self: 1 },
+        lastTurns: [
+          { role: "user", message: "different" },
+          { role: "self", message: "dialog" },
+        ],
+      };
+      const retry = progressBrief(runtime, brief, { move: "proceed" });
       expect(retry.hostCalls).toEqual(brief.hostCalls);
 
       const restored = JSON.parse(
@@ -2035,7 +1997,7 @@ function Main() {
       const runtime = new Runtime()
         .add("pending-host-call-persistence", parse(source))
         .init();
-      expect(() => runtime.start(restored, EMPTY_DIALOG)).toThrow(
+      expect(() => runtime.start(restored, () => EMPTY_DIALOG)).toThrow(
         /Invalid persisted traversal state/,
       );
     });
@@ -2448,7 +2410,7 @@ function Main() {
 
     it("re-yields the same transition after a JSON round-trip on a fresh runtime", () => {
       const { runtime, seeded } = guardedChildRuntime();
-      const brief = actionProgress(runtime.start([seeded], EMPTY_DIALOG));
+      const brief = actionProgress(runtime.start([seeded], () => EMPTY_DIALOG));
       expect(brief.transition).toBeDefined();
 
       const revived = JSON.parse(
@@ -2476,13 +2438,15 @@ function Main() {
 `),
         )
         .init();
+      let currentDialog: Dialog = EMPTY_DIALOG;
       const reyielded = actionProgress(
-        freshRuntime.start(revived, EMPTY_DIALOG),
+        freshRuntime.start(revived, () => currentDialog),
       );
       expect(reyielded.transition).toEqual(brief.transition);
 
+      currentDialog = GO_DIALOG;
       const work = actionProgress(
-        freshRuntime.progress(reyielded, { move: "proceed" }, GO_DIALOG),
+        freshRuntime.progress(reyielded, { move: "proceed" }),
       );
       expect(work.instructions.map((item) => item.text)).toEqual([
         "child work",

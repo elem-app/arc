@@ -12,6 +12,7 @@ import {
 import type {
   ActionBrief,
   ActionReport,
+  ProjectDialog,
   TerminalBrief,
   TriggerBrief,
   TriggerReport,
@@ -56,7 +57,6 @@ import {
   isRenderedSemanticText,
   pathOfArtifactValue,
   type CellValue,
-  type Dialog,
 } from "../types/value.js";
 import {
   acceptActionReport,
@@ -308,9 +308,10 @@ export class Runtime {
     return createEmptyArcTraversal(arc, entry.root);
   }
 
+  /** Probe the selected roots using a projector over the current probe history. */
   startTrigger(
     traversals: ArcTraversalSet,
-    dialog: Dialog,
+    projectDialog: ProjectDialog,
     opts: { arcRefs?: readonly ArcRef[] } = {},
   ): TriggerBrief {
     this.#assertInitialized();
@@ -322,29 +323,28 @@ export class Runtime {
     const triggerEntries = this.#triggerEntries(opts.arcRefs);
     // No prior candidate state: every arc starts a fresh trigger consultation.
     return this.#storeTriggerBrief(
+      projectDialog,
       buildTriggerBrief(
         this.#entries,
         this.#referenceBindings,
         triggerEntries,
         traversals,
-        dialog,
+        projectDialog,
       ),
-      dialog,
       triggerEntries,
     );
   }
 
-  progressTrigger(
-    brief: TriggerBrief,
-    report: TriggerReport,
-    dialog: Dialog,
-  ): TriggerBrief {
+  /** Apply a trigger report and project the current history for each remaining candidate. */
+  progressTrigger(brief: TriggerBrief, report: TriggerReport): TriggerBrief {
     this.#assertInitialized();
     const state = this.#triggerBriefState.get(brief);
     if (!state) throw new Error("Unknown trigger brief");
+    const { projectDialog } = state;
     const validation = validateTriggerReport(state.snapshot, report);
     if (validation.rejected) {
       return this.#storeTriggerBrief(
+        projectDialog,
         buildRetryTriggerBrief(
           state.entries,
           state.traversals,
@@ -353,7 +353,6 @@ export class Runtime {
           state.priorReport,
           state.candidates,
         ),
-        dialog,
         state.triggerEntries,
       );
     }
@@ -367,25 +366,26 @@ export class Runtime {
     else delete validation.accepted.hostCalls;
     validation.issues.push(...typed.issues);
     return this.#storeTriggerBrief(
+      projectDialog,
       buildTriggerBrief(
         state.entries,
         state.referenceBindings,
         state.triggerEntries,
         state.traversals,
-        dialog,
+        projectDialog,
         validation.accepted,
         state.priorReport,
         state.candidates,
         validation.issues,
       ),
-      dialog,
       state.triggerEntries,
     );
   }
 
+  /** Start or reconstruct action work, projecting dialog in each evaluated scope. */
   start(
     traversals: ArcTraversalSet,
-    dialog: Dialog,
+    projectDialog: ProjectDialog,
   ): ActionBrief | TerminalBrief {
     this.#assertInitialized();
     assertPersistedTraversalValues(
@@ -404,34 +404,37 @@ export class Runtime {
     const entry = this.#getEntry(rootTraversal.ref);
     try {
       return this.#storeActionBrief(
+        projectDialog,
         entry,
         buildActionBrief(
           this.#entries,
           this.#referenceBindings,
           entry,
           traversals,
-          dialog,
+          projectDialog,
         ),
       );
     } catch (error) {
       return this.#storeActionBrief(
+        projectDialog,
         entry,
         buildPoisonedActionBrief(
           this.#entries,
           this.#referenceBindings,
           entry,
           traversals,
-          dialog,
-          arcToNodeRef(entry.arc),
+          projectDialog,
+          rootTraversal.activeFrame?.activeRef ?? arcToNodeRef(entry.arc),
           error,
         ),
       );
     }
   }
 
+  /** Start a fresh root with optional arguments and a scoped dialog projector. */
   enterArc(
     arc: ArcRef,
-    dialog: Dialog,
+    projectDialog: ProjectDialog,
     options: { args?: Readonly<Record<string, CellValue>> } = {},
   ): ActionBrief | TerminalBrief {
     this.#assertInitialized();
@@ -450,152 +453,93 @@ export class Runtime {
         value: cloneCellValue(cloneWithCanonicalNumbers(value)) ?? value,
       };
     }
-    return this.start([traversal], dialog);
+    return this.start([traversal], projectDialog);
   }
 
+  /** Apply a report to its issued brief and project the current history as execution resumes. */
   progress(
     brief: ActionBrief,
     report: ActionReport,
-    dialog: Dialog,
   ): ActionBrief | TerminalBrief {
     this.#assertInitialized();
     const state = this.#actionBriefState.get(brief);
     if (!state) throw new Error("Unknown action brief");
+    const { projectDialog } = state;
 
     const rootTraversal = selectActionRootTraversal(
       state.traversals,
       state.entry.arc,
     );
     const validation = validateActionReport(state.snapshot, report);
-    if (validation.rejected) {
-      return this.#storeActionBrief(
-        state.entry,
-        buildActionBrief(
-          state.entries,
-          state.referenceBindings,
-          state.entry,
-          state.traversals,
-          dialog,
-          validation.issues,
-        ),
-      );
-    }
-    const typed = admitHostCallResults(
-      state.snapshot.hostCalls,
-      validation.accepted.hostCalls ?? {},
-      this.#hostModules,
-      state.hostCallValueDemands,
-    );
-    if (typed.accepted) validation.accepted.hostCalls = typed.accepted;
-    else delete validation.accepted.hostCalls;
-    validation.issues.push(...typed.issues);
-    if (rootTraversal.phase !== "entered") {
-      return this.#storeActionBrief(
-        state.entry,
-        buildActionBrief(
-          state.entries,
-          state.referenceBindings,
-          state.entry,
-          state.traversals,
-          dialog,
-          validation.issues,
-        ),
-      );
-    }
-
-    if (validation.accepted.move === "poison") {
-      const poisonReason = validation.accepted.poisonReason;
-      return this.#storeActionBrief(
-        state.entry,
-        buildPoisonedActionBrief(
-          state.entries,
-          state.referenceBindings,
-          state.entry,
-          state.traversals,
-          dialog,
-          state.snapshot.active,
-          poisonReason?.reason ?? "Host poisoned the active Arc frontier.",
-          poisonReason?.reasonCode ?? "host-poisoned",
-        ),
-      );
-    }
-
-    if (state.snapshot.transition) {
-      // A transition proceed carries no results, so there is nothing to apply:
-      // acknowledging it is re-planning under the freshly projected dialog.
-      // Clearing the pending transition empties the plan walk's latch, the gate
-      // passes, and the walk continues to the next frontier — where new work is
-      // emitted in plan phase, with its resolution hooks posed.
-      const working = cloneTraversalSet(state.traversals);
-      const workingRoot = selectActionRootTraversal(working, state.entry.arc);
-      workingRoot.pendingTransition = undefined;
-      try {
-        return this.#storeActionBrief(
-          state.entry,
-          buildActionBrief(
-            state.entries,
-            state.referenceBindings,
-            state.entry,
-            working,
-            dialog,
-            validation.issues,
-          ),
-        );
-      } catch (error) {
-        return this.#storeActionBrief(
-          state.entry,
-          buildPoisonedActionBrief(
-            state.entries,
-            state.referenceBindings,
-            state.entry,
-            state.traversals,
-            dialog,
-            state.snapshot.active,
-            error,
-          ),
-        );
-      }
-    }
-
     let rollback = state.traversals;
     try {
-      if (validation.accepted.move === "deflect") {
-        rollback = acceptDeflectionReport(state);
-        return this.#storeActionBrief(
-          state.entry,
-          buildActionBrief(
-            state.entries,
-            state.referenceBindings,
-            state.entry,
-            rollback,
-            dialog,
-            validation.issues,
-          ),
+      let next = state.traversals;
+      if (!validation.rejected && rootTraversal.phase === "entered") {
+        const typed = admitHostCallResults(
+          state.snapshot.hostCalls,
+          validation.accepted.hostCalls ?? {},
+          this.#hostModules,
+          state.hostCallValueDemands,
         );
-      }
-      const applied = acceptActionReport(state, dialog, validation.accepted);
+        if (typed.accepted) validation.accepted.hostCalls = typed.accepted;
+        else delete validation.accepted.hostCalls;
+        validation.issues.push(...typed.issues);
+        if (validation.accepted.move === "poison") {
+          const poisonReason = validation.accepted.poisonReason;
+          return this.#storeActionBrief(
+            projectDialog,
+            state.entry,
+            buildPoisonedActionBrief(
+              state.entries,
+              state.referenceBindings,
+              state.entry,
+              state.traversals,
+              projectDialog,
+              state.snapshot.active,
+              poisonReason?.reason ?? "Host poisoned the active Arc frontier.",
+              poisonReason?.reasonCode ?? "host-poisoned",
+            ),
+          );
+        }
 
+        if (state.snapshot.transition) {
+          // Acknowledgement clears the gate before planning the next frontier.
+          next = cloneTraversalSet(state.traversals);
+          selectActionRootTraversal(next, state.entry.arc).pendingTransition =
+            undefined;
+        } else if (validation.accepted.move === "deflect") {
+          rollback = acceptDeflectionReport(state);
+          next = rollback;
+        } else {
+          next = acceptActionReport(state, validation.accepted).traversals;
+        }
+      }
+      // A rejected report also replans and can fail during projection.
       return this.#storeActionBrief(
+        projectDialog,
         state.entry,
         buildActionBrief(
           state.entries,
           state.referenceBindings,
           state.entry,
-          applied.traversals,
-          dialog,
+          next,
+          projectDialog,
           validation.issues,
         ),
       );
     } catch (error) {
       return this.#storeActionBrief(
+        projectDialog,
         state.entry,
         buildPoisonedActionBrief(
           state.entries,
           state.referenceBindings,
           state.entry,
           rollback,
-          dialog,
-          state.snapshot.active,
+          projectDialog,
+          // On exit the suspended frame is the terminal child, while the
+          // next evaluation belongs to the caller named by the transition.
+          state.snapshot.transition?.position ?? state.snapshot.active,
           error,
         ),
       );
@@ -615,6 +559,7 @@ export class Runtime {
   }
 
   #storeTriggerBrief(
+    projectDialog: ProjectDialog,
     built: {
       brief: TriggerBrief;
       traversals: ArcTraversalSet;
@@ -622,15 +567,14 @@ export class Runtime {
       candidates: TriggerBriefState["candidates"];
       snapshot: TriggerBriefState["snapshot"];
     },
-    dialog: Dialog,
     triggerEntries: ReadonlyMap<ArcRef, RegistryEntry>,
   ): TriggerBrief {
     this.#triggerBriefState.set(built.brief, {
+      projectDialog,
       entries: new Map(this.#entries),
       referenceBindings: this.#referenceBindings,
       triggerEntries: new Map(triggerEntries),
       traversals: built.traversals,
-      dialog,
       priorReport: built.priorReport,
       candidates: built.candidates,
       snapshot: built.snapshot,
@@ -650,11 +594,13 @@ export class Runtime {
   }
 
   #storeActionBrief(
+    projectDialog: ProjectDialog,
     entry: RegistryEntry,
     built: BuiltActionOutput,
   ): ActionBrief | TerminalBrief {
     if ("snapshot" in built) {
       this.#actionBriefState.set(built.brief, {
+        projectDialog,
         entries: new Map(this.#entries),
         referenceBindings: this.#referenceBindings,
         entry,
@@ -1372,6 +1318,7 @@ export type {
   ObservationGroupReport,
   ObservationMeta,
   ObservationReport,
+  ProjectDialog,
   RuntimeIssue,
   ScalarObservationMeta,
   StructObservationField,

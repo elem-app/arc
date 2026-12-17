@@ -438,13 +438,54 @@ function Main() {
   });
 
   describe("dialog.last-turns", () => {
+    it("returns the requested visible turns as ordered role and message structs", () => {
+      const document = parse(`"arc";
+function Main() {
+  let recent = Array(Struct({ role: Enum(["self", "user"]), message: Str() }));
+  let all = Array(Struct({ role: Enum(["self", "user"]), message: Str() }));
+  let none = Array(Struct({ role: Enum(["self", "user"]), message: Str() }));
+  let first = Str();
+  recent.$set(Dialog.lastTurns(2));
+  all.$set(Dialog.lastTurns(10));
+  none.$set(Dialog.lastTurns(0));
+  first.$set(recent[0].message);
+}`);
+      const runtime = new Runtime().add("ordered-turns", document).init();
+      const seeded = runtime.newTraversal(arc("ordered-turns", "Main"));
+      seeded.phase = "entered";
+      const dialog: Dialog = {
+        cursor: { user: 2, self: 1 },
+        lastTurns: [
+          { role: "user", message: "first" },
+          { role: "self", message: "line one\nuser: still self" },
+          { role: "user", message: "last" },
+        ],
+      };
+      const done = startTerminal(runtime, [seeded], dialog);
+      expect(done.issues).toEqual([]);
+      expect(rootTraversal(done).cells).toMatchObject({
+        recent: dialog.lastTurns.slice(1),
+        all: dialog.lastTurns,
+        none: [],
+        first: "line one\nuser: still self",
+      });
+    });
+
+    it("rejects a turn array as a regex target without formatting", () => {
+      expect(() =>
+        parse(`"arc"; function Main() {
+          if (/hello/.test(Dialog.lastTurns(1))) { $instruct("hello"); }
+        }`),
+      ).toThrow(/REGEX_TARGET_TYPE/);
+    });
+
     it("accepts Dialog snapshot globals in authored expressions", () => {
       const document = parse(`
 "arc";
 function Main() {
   if (/music/i.test(Dialog.lastUserMessage)) {
     $instruct(\`hi\`);  }
-  if (/self/.test(Dialog.lastTurns(2))) {
+  if (Dialog.lastTurns(2) != []) {
     $instruct(\`there\`);  }
   let startedAt = Dialog.Cursor();
   startedAt.$set(Dialog.cursor);
@@ -464,8 +505,8 @@ function Main() {
       expect(second).toMatchObject({
         kind: "if",
         test: {
-          kind: "regexTest",
-          target: { kind: "scope", name: "lastTurns", count: 2 },
+          kind: "comparison",
+          left: { kind: "scope", name: "lastTurns", count: 2 },
         },
       });
       expect(document.roots[0]?.cells[0]).toMatchObject({
@@ -481,11 +522,8 @@ function Main() {
   });
 
   describe("dialog.replan", () => {
-    it("replans against the latest dialog passed to progress", () => {
-      // Dialog reads are pinned per walk, so the replan surfaces through a
-      // rewalk from a real state change (the observation write): the fresh
-      // walk evaluates its dialog reads against the dialog supplied with the
-      // progress call, not the dialog the brief was built under.
+    it("replans against the refreshed action dialog", () => {
+      // The observation write reaches a new read after the host refreshes history.
       const document = parse(`
 "arc";
 
@@ -511,20 +549,17 @@ function Main() {
         lastTurns: [{ role: "user", message: "later now" }],
       };
 
-      const brief = startRun(runtime, [seeded], firstDialog);
+      let currentDialog: Dialog = firstDialog;
+      const brief = startRun(runtime, [seeded], () => currentDialog);
       expect(brief.observations).toHaveLength(1);
 
-      const nextBrief = progressBrief(
-        runtime,
-        brief,
-        {
-          move: "proceed",
-          observations: {
-            [brief.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = secondDialog;
+      const nextBrief = progressBrief(runtime, brief, {
+        move: "proceed",
+        observations: {
+          [brief.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        secondDialog,
-      );
+      });
 
       expect(nextBrief.instructions.map((item) => item.text)).toEqual([
         "second",
@@ -669,24 +704,21 @@ function Main() {
       const seeded = runtime.newTraversal(arc("dialog-signed-arc", "Main"));
       seeded.phase = "entered";
 
-      const first = startRun(runtime, [seeded], {
+      let currentDialog: Dialog = {
         cursor: { user: 0, self: 0 },
         lastTurns: [],
-      });
+      };
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(first.instructions.map((item) => item.text)).toEqual(["first"]);
 
       // The live cursor advances before the report; endedAt snapshots the later
       // coordinate (2,0), so startedAt - endedAt is a negative signed difference
       // and the gated branch emits.
-      const second = progressBrief(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          instructions: appliedInstructions(first),
-        },
-        { cursor: { user: 2, self: 0 }, lastTurns: [] },
-      );
+      currentDialog = { cursor: { user: 2, self: 0 }, lastTurns: [] };
+      const second = progressBrief(runtime, first, {
+        move: "proceed",
+        instructions: appliedInstructions(first),
+      });
       expect(rootTraversal(second).cells.endedAt).toEqual({
         user: 2,
         self: 0,
@@ -721,26 +753,23 @@ function Main() {
       const seeded = runtime.newTraversal(arc("dialog-backwards-arc", "Main"));
       seeded.phase = "entered";
 
-      const first = startRun(runtime, [seeded], {
+      let currentDialog: Dialog = {
         cursor: { user: 3, self: 0 },
         lastTurns: [],
-      });
+      };
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(first.observations).toHaveLength(1);
 
       // The host supplies a cursor smaller than the snapshotted baseline; the
       // observation write rewalks the body, and the fresh live receiver must
       // reject the backwards movement rather than count negatively.
-      const second = progressTerminal(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = { cursor: { user: 1, self: 0 }, lastTurns: [] };
+      const second = progressTerminal(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        { cursor: { user: 1, self: 0 }, lastTurns: [] },
-      );
+      });
       expect(rootTraversal(second).phase).toBe("poisoned");
       expect(second.issues).toEqual([
         expect.objectContaining({
@@ -776,27 +805,24 @@ function Main() {
       );
       seeded.phase = "entered";
 
-      const first = startRun(runtime, [seeded], {
+      let currentDialog: Dialog = {
         cursor: { user: 3, self: 0 },
         lastTurns: [],
-      });
+      };
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(first.observations).toHaveLength(1);
 
       // The frozen snapshot {3,0} ends up ahead of the smaller live cursor {1,0},
       // so `snapshot - Dialog.cursor` is positive — the observation write rewalks
       // the body, and the fresh live baseline moved backwards and must reject
       // rather than return a positive count.
-      const second = progressTerminal(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = { cursor: { user: 1, self: 0 }, lastTurns: [] };
+      const second = progressTerminal(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        { cursor: { user: 1, self: 0 }, lastTurns: [] },
-      );
+      });
       expect(rootTraversal(second).phase).toBe("poisoned");
       expect(second.issues).toEqual([
         expect.objectContaining({
@@ -964,89 +990,72 @@ function Main() {
 
     it("keeps same-view TurnsSince semantics", () => {
       const { runtime, seeded } = markedRuntime("cursor-same-view-arc");
-      const first = startRun(runtime, [seeded], REVIEWER_DIALOG);
+      let currentDialog: Dialog = REVIEWER_DIALOG;
+      const first = startRun(runtime, [seeded], () => currentDialog);
 
-      const after = progressBrief(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = {
+        cursor: { user: 2, self: 0 },
+        lastTurns: [],
+        view: "reviewer",
+      };
+      const after = progressBrief(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        { cursor: { user: 2, self: 0 }, lastTurns: [], view: "reviewer" },
-      );
+      });
       expect(after.issues).toEqual([]);
       expect(after.instructions.map((item) => item.text)).toEqual(["work"]);
-      const enough = progressBrief(
-        runtime,
-        after,
-        {
-          move: "proceed",
-          instructions: appliedInstructions(after),
-        },
-        { cursor: { user: 2, self: 0 }, lastTurns: [], view: "reviewer" },
-      );
+      const enough = progressBrief(runtime, after, {
+        move: "proceed",
+        instructions: appliedInstructions(after),
+      });
       expect(enough.instructions.map((item) => item.text)).toEqual(["enough"]);
     });
 
     it("treats unstamped cursors and unstamped dialogs as the default view", () => {
       const { runtime, seeded } = markedRuntime("cursor-default-view-arc");
-      const first = startRun(runtime, [seeded], EMPTY_DIALOG);
+      let currentDialog: Dialog = EMPTY_DIALOG;
+      const first = startRun(runtime, [seeded], () => currentDialog);
       expect(rootTraversal(first).cells.mark).toEqual({ user: 0, self: 0 });
 
-      const after = progressBrief(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = { cursor: { user: 2, self: 0 }, lastTurns: [] };
+      const after = progressBrief(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        { cursor: { user: 2, self: 0 }, lastTurns: [] },
-      );
+      });
       expect(after.issues).toEqual([]);
       expect(after.instructions.map((item) => item.text)).toEqual(["work"]);
-      const enough = progressBrief(
-        runtime,
-        after,
-        {
-          move: "proceed",
-          instructions: appliedInstructions(after),
-        },
-        { cursor: { user: 2, self: 0 }, lastTurns: [] },
-      );
+      const enough = progressBrief(runtime, after, {
+        move: "proceed",
+        instructions: appliedInstructions(after),
+      });
       expect(enough.instructions.map((item) => item.text)).toEqual(["enough"]);
     });
 
     it("poisons a cross-view comparison with a reason naming both views", () => {
       const { runtime, seeded } = markedRuntime("cursor-cross-view-arc");
-      const first = startRun(runtime, [seeded], REVIEWER_DIALOG);
+      let currentDialog: Dialog = REVIEWER_DIALOG;
+      const first = startRun(runtime, [seeded], () => currentDialog);
 
-      const work = progressBrief(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = { cursor: { user: 2, self: 0 }, lastTurns: [] };
+      const work = progressBrief(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        { cursor: { user: 2, self: 0 }, lastTurns: [] },
-      );
+      });
       expect(work.instructions.map((item) => item.text)).toEqual(["work"]);
       expect(work.issues).toEqual([]);
 
       // After the instruction is applied, compare the reviewer-view baseline
       // with the live default-view cursor and report the authored error.
-      const poisoned = progressTerminal(
-        runtime,
-        work,
-        { move: "proceed", instructions: appliedInstructions(work) },
-        { cursor: { user: 2, self: 0 }, lastTurns: [] },
-      );
+      const poisoned = progressTerminal(runtime, work, {
+        move: "proceed",
+        instructions: appliedInstructions(work),
+      });
       expect(poisoned.issues).toHaveLength(1);
       expect(poisoned.issues[0]).toMatchObject({
         kind: "poisoned-traversal",
@@ -1067,31 +1076,30 @@ function Main() {
 
     it("still rejects a live cursor that moved backwards within one view", () => {
       const { runtime, seeded } = markedRuntime("cursor-backwards-arc");
-      const first = startRun(runtime, [seeded], {
+      let currentDialog: Dialog = {
         cursor: { user: 3, self: 0 },
         lastTurns: [],
         view: "reviewer",
-      });
+      };
+      const first = startRun(runtime, [seeded], () => currentDialog);
 
-      const work = progressBrief(
-        runtime,
-        first,
-        {
-          move: "proceed",
-          observations: {
-            [first.observations[0]!.id]: { status: "resolved", value: "x" },
-          },
+      currentDialog = {
+        cursor: { user: 1, self: 0 },
+        lastTurns: [],
+        view: "reviewer",
+      };
+      const work = progressBrief(runtime, first, {
+        move: "proceed",
+        observations: {
+          [first.observations[0]!.id]: { status: "resolved", value: "x" },
         },
-        { cursor: { user: 1, self: 0 }, lastTurns: [], view: "reviewer" },
-      );
+      });
       expect(work.instructions.map((item) => item.text)).toEqual(["work"]);
       expect(work.issues).toEqual([]);
-      const poisoned = progressTerminal(
-        runtime,
-        work,
-        { move: "proceed", instructions: appliedInstructions(work) },
-        { cursor: { user: 1, self: 0 }, lastTurns: [], view: "reviewer" },
-      );
+      const poisoned = progressTerminal(runtime, work, {
+        move: "proceed",
+        instructions: appliedInstructions(work),
+      });
       expect(rootTraversal(poisoned).phase).toBe("poisoned");
       expect(poisoned.issues).toEqual([
         expect.objectContaining({
@@ -1539,10 +1547,10 @@ it("cursor.snapshot restores scoped counts and distinguishes signed user, self a
   }`;
   const create = () => new Runtime().add("cursor-counts", parse(source)).init();
   const firstRuntime = create();
-  const first = firstRuntime.enterArc(arc("cursor-counts", "Main"), {
+  const first = firstRuntime.enterArc(arc("cursor-counts", "Main"), () => ({
     cursor: { user: 3, self: 1 },
     lastTurns: [],
-  });
+  }));
   if (!first.canProgress) throw new Error("Expected a pending instruction");
   const fresh = create();
   const dialog = { cursor: { user: 5, self: 6 }, lastTurns: [] };
@@ -1552,12 +1560,10 @@ it("cursor.snapshot restores scoped counts and distinguishes signed user, self a
     dialog,
   );
   expect(rootTraversal(pending).cells.savedText).toBe("before");
-  const next = progressBrief(
-    fresh,
-    pending,
-    { move: "proceed", instructions: appliedInstructions(pending) },
-    dialog,
-  );
+  const next = progressBrief(fresh, pending, {
+    move: "proceed",
+    instructions: appliedInstructions(pending),
+  });
   expect(rootTraversal(next).cells.changes).toEqual([2, 5, 7, -7]);
 });
 

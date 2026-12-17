@@ -90,6 +90,7 @@ import {
   firstNonFiniteNumberPath,
   isArtifactValue,
   isPlainRecord,
+  mergeAndClonePayload,
   pathOfArtifactValue,
   type ArrayElementValue,
   type ArrayValue,
@@ -1611,36 +1612,36 @@ function computeLocalExpression(
       };
     }
     case "dialogCursor": {
-      assertDialogCursor(accum.dialog.cursor, "Dialog.cursor");
+      const dialog = currentDialog(node, accum);
+      assertDialogCursor(dialog.cursor, "Dialog.cursor");
       // Stamp the cursor with the supplied dialog's view, binding it to the
       // projection it was read from.
-      const cursor = cloneDialogCursor(accum.dialog.cursor);
-      if (accum.dialog.view !== undefined) cursor.view = accum.dialog.view;
+      const cursor = cloneDialogCursor(dialog.cursor);
+      if (dialog.view !== undefined) cursor.view = dialog.view;
       return { status: "resolved", value: cursor };
     }
     case "dialogTurnsSince":
       return evaluateDialogTurnsSince(expression, traversal, node, accum);
-    case "scope":
+    case "scope": {
+      const dialog = currentDialog(node, accum);
       if (expression.name === "lastUserMessage") {
-        for (
-          let index = accum.dialog.lastTurns.length - 1;
-          index >= 0;
-          index--
-        ) {
-          const turn = accum.dialog.lastTurns[index];
+        for (let index = dialog.lastTurns.length - 1; index >= 0; index--) {
+          const turn = dialog.lastTurns[index];
           if (turn?.role === "user") {
             return { status: "resolved", value: turn.message };
           }
         }
         return { status: "resolved", value: undefined };
       }
+      const turns = dialog.lastTurns;
+      const count = expression.count ?? turns.length;
       return {
         status: "resolved",
-        value: accum.dialog.lastTurns
-          .slice(-(expression.count ?? accum.dialog.lastTurns.length))
-          .map((turn) => `${turn.role}: ${turn.message}`)
-          .join("\n"),
+        value: turns
+          .slice(Math.max(0, turns.length - count))
+          .map(({ role, message }) => ({ role, message })),
       };
+    }
     case "enterCount":
       return { status: "resolved", value: traversal.enterCount };
     case "interruptionId":
@@ -2455,8 +2456,38 @@ export function initializeArtifactCells(
   }
 }
 
-function effectiveHostParams(node: Node, accum: Accumulator): PayloadValue {
-  return accum.hostParamsActive ? accum.hostParams : node.hostParams;
+function currentDialog(node: Node, accum: Accumulator) {
+  return accum.projectDialog(
+    admitFinitePayload(effectiveHostParams(node, accum), "dialog projection"),
+  );
+}
+
+/** The innermost instruction or observation overrides the node's parameters. */
+export function effectiveHostParams(
+  node: Node,
+  accum: Accumulator,
+): PayloadValue {
+  return accum.hostParams ?? node.hostParams;
+}
+
+/** Run one action under its effective parameters, restoring the outer scope on every exit. */
+export function withHostParams<T>(
+  node: Node,
+  accum: Accumulator,
+  override: PayloadValue,
+  run: () => T,
+): T {
+  if (override === undefined) return run();
+  const previous = accum.hostParams;
+  accum.hostParams = mergeAndClonePayload(
+    effectiveHostParams(node, accum),
+    override,
+  );
+  try {
+    return run();
+  } finally {
+    accum.hostParams = previous;
+  }
 }
 
 export function truthy(value: unknown): boolean {

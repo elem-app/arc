@@ -112,7 +112,7 @@ describe("value formatting", () => {
       }`);
     const runtime = new Runtime().add(source, document).init();
     const terminal = actionTerminal(
-      runtime.enterArc(arc(source, "Main"), EMPTY_DIALOG, {
+      runtime.enterArc(arc(source, "Main"), () => EMPTY_DIALOG, {
         args: { fmt: "hello" },
       }),
     );
@@ -457,7 +457,7 @@ describe("value formatting", () => {
 
       }`);
     const runtime = new Runtime().add(source, document).init();
-    const brief = runtime.enterArc(arc(source, "Main"), EMPTY_DIALOG, {
+    const brief = runtime.enterArc(arc(source, "Main"), () => EMPTY_DIALOG, {
       args: { input: { name: "Ada" }, index: 2 },
     });
     expect(rootTraversal(brief).cells.output).toBe(

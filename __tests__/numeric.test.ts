@@ -171,7 +171,7 @@ function Main() {
       ["comparison", "(1 == 1) + 1"],
       ["logical expression", "(true && false) + 1"],
       ["regex", '/x/.test("x") + 1'],
-      ["dialog scope", "Dialog.lastTurns(2) + 1"],
+      ["dialog scope", "Dialog.lastTurns(2) - 1"],
       ["dialog cursor", "Dialog.cursor + 1"],
       ["judgment", "judge(`number`) + 1"],
       ["node state literal", "State.COVERED + 1"],
@@ -234,7 +234,7 @@ function Main() {
         'let n = Num({ observeAs: { kind: "number", max: 1e309 } });',
       ],
       ["ranged shorthand bound", "let n = RangedInt(-1e309, 1);"],
-      ["last turns", "let s = Str(); s.$set(Dialog.lastTurns(1e309));"],
+      ["last turns", "let s = Str(); s.$set(fmt(Dialog.lastTurns(1e309)));"],
     ])(
       "rejects a non-finite numeric literal in %s before IR is returned",
       (_label, body) => {
@@ -266,31 +266,34 @@ function Main() {
       ).toThrow(/this\.hostParams only supports literal metadata values/);
       expect(() =>
         parse(
-          `"arc"; function Main() { let s = Str(); s.$set(Dialog.lastTurns(-1)); }`,
+          `"arc"; function Main() { let s = Str(); s.$set(fmt(Dialog.lastTurns(-1))); }`,
         ),
       ).toThrow(
         "Dialog.lastTurns() count must be a non-negative safe-integer literal",
       );
       expect(() =>
         parse(
-          `"arc"; function Main() { let s = Str(); s.$set(Dialog.lastTurns(1.5)); }`,
+          `"arc"; function Main() { let s = Str(); s.$set(fmt(Dialog.lastTurns(1.5))); }`,
         ),
       ).toThrow(
         "Dialog.lastTurns() count must be a non-negative safe-integer literal",
       );
       expect(() =>
         parse(
-          `"arc"; function Main() { let s = Str(); s.$set(Dialog.lastTurns(9007199254740992)); }`,
+          `"arc"; function Main() { let s = Str(); s.$set(fmt(Dialog.lastTurns(9007199254740992))); }`,
         ),
       ).toThrow(
         "Dialog.lastTurns() count must be a non-negative safe-integer literal",
       );
 
       const endpoint = parse(
-        `"arc"; function Main() { let s = Str(); s.$set(Dialog.lastTurns(9007199254740991)); }`,
+        `"arc"; function Main() { let s = Str(); s.$set(fmt(Dialog.lastTurns(9007199254740991))); }`,
       );
       expect(firstStatement(endpoint)).toMatchObject({
-        value: { kind: "scope", name: "lastTurns", count: 9007199254740991 },
+        value: {
+          kind: "fmt",
+          value: { kind: "scope", name: "lastTurns", count: 9007199254740991 },
+        },
       });
     });
 
@@ -1855,15 +1858,11 @@ function Main() {
         .init();
       const first = startTrigger(runtime, EMPTY_DIALOG);
       const id = first.hostCalls[0]!.id;
-      const rejected = runtime.progressTrigger(
-        first,
-        {
-          hostCalls: {
-            [id]: { status: "resolved", value: Number.NEGATIVE_INFINITY },
-          },
+      const rejected = runtime.progressTrigger(first, {
+        hostCalls: {
+          [id]: { status: "resolved", value: Number.NEGATIVE_INFINITY },
         },
-        EMPTY_DIALOG,
-      );
+      });
       expect(rejected.matched).toBeUndefined();
       expect(rejected.hostCalls.map((call) => call.id)).toEqual([id]);
       expect(rejected.issues).toContainEqual(
@@ -1999,9 +1998,13 @@ it("cell.static-assignment-type defers value-dependent writes and preserves the 
     choice.$set(args.raw); $instruct("after write");
   }`);
   const runtime = new Runtime().add("deferred-write", doc).init();
-  const first = runtime.enterArc(arc("deferred-write", "Main"), EMPTY_DIALOG, {
-    args: { raw: "neither" },
-  });
+  const first = runtime.enterArc(
+    arc("deferred-write", "Main"),
+    () => EMPTY_DIALOG,
+    {
+      args: { raw: "neither" },
+    },
+  );
   if (!first.canProgress) throw new Error("Expected instruction");
   const result = progressTerminal(runtime, first, {
     move: "proceed",

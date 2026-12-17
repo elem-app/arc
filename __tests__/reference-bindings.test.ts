@@ -41,8 +41,7 @@ function collect(
   let runtime = create();
   let brief = settleTransitions(
     runtime,
-    runtime.enterArc(toArcRef("main", "Main"), EMPTY_DIALOG),
-    EMPTY_DIALOG,
+    runtime.enterArc(toArcRef("main", "Main"), () => EMPTY_DIALOG),
   );
   const messages: string[] = [];
   for (let count = 0; brief.canProgress && count < 30; count++) {
@@ -60,9 +59,7 @@ function collect(
         brief.allowedMoves.includes("proceed")
           ? { move: "proceed", instructions: appliedInstructions(brief) }
           : { move: "deflect" },
-        EMPTY_DIALOG,
       ),
-      EMPTY_DIALOG,
     );
   }
   expect(brief.canProgress).toBe(false);
