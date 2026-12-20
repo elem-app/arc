@@ -11,6 +11,7 @@ import type {
   TriggerBrief,
   TriggerReport,
 } from "../types/host-interaction.js";
+import type { ElementId } from "../types/ir.js";
 import type {
   ArcRef,
   ArcTraversal,
@@ -18,7 +19,12 @@ import type {
   BriefId,
   NodeRef,
 } from "../types/runtime.js";
-import { catchSegKey, hookSegKey, nodeSegKey } from "../types/runtime.js";
+import {
+  batchSegKey,
+  catchSegKey,
+  hookSegKey,
+  nodeSegKey,
+} from "../types/runtime.js";
 import { clonePayloadValue } from "../types/value.js";
 import {
   clearInvokeStateCrossedByDeflection,
@@ -26,7 +32,7 @@ import {
   resumeActiveFrame,
   runTrigger,
 } from "./execute.js";
-import { clonePinTape } from "./pins.js";
+import { clonePinTape, dropPinTape } from "./pins.js";
 import type { ReferenceBindings } from "./reference-bindings.js";
 import {
   arcToNodeRef,
@@ -1061,28 +1067,40 @@ export function acceptDeflectionReport(
   if (control?.reason === "deflected" && control.phase === "catch") {
     clearEvaluatorActionStates(active, catchSegKey(control.deflection));
   }
-  const recordedSeg = root.activeFrame?.activeSeg;
-  if (recordedSeg && "owner" in recordedSeg) {
-    if (control?.reason === "deflected" && control.phase === "requested") {
-      const action = active.frame.actionStates[recordedSeg.owner];
-      if (action?.kind === "instruction" && action.status === "pending") {
-        clearActionState(active, recordedSeg.owner);
-        clearEvaluatorActionStates(
-          active,
-          hookSegKey(recordedSeg.owner, "resolveWhen"),
-        );
-        clearEvaluatorActionStates(
-          active,
-          hookSegKey(recordedSeg.owner, "deflectWhen"),
-        );
+  // A catch can hide the original suspension point. The node's pending
+  // slots still identify all the work that this deflection abandons.
+  for (const id of Object.keys(active.frame.actionStates)) {
+    const owner = id as ElementId;
+    const action = active.frame.actionStates[owner];
+    if (action?.status !== "pending") continue;
+    switch (action.kind) {
+      case "host-call":
+        clearActionState(active, owner);
+        break;
+      case "instruction":
+        clearActionState(active, owner);
+        clearEvaluatorActionStates(active, hookSegKey(owner, "resolveWhen"));
+        clearEvaluatorActionStates(active, hookSegKey(owner, "deflectWhen"));
+        break;
+      case "batch":
+        clearActionState(active, owner);
+        dropPinTape(active, batchSegKey(owner));
+        break;
+      case "invoke":
+      case "map": {
+        const entry = state.entries.get(rootRefOf(active.ref));
+        const node = entry
+          ? getNodeForRef(
+              state.entries,
+              entry,
+              active.ref,
+              state.referenceBindings,
+            )
+          : undefined;
+        if (node) clearInvokeStateCrossedByDeflection(active, node, owner);
+        break;
       }
     }
-    const entry = state.entries.get(rootRefOf(active.ref));
-    const node = entry
-      ? getNodeForRef(state.entries, entry, active.ref, state.referenceBindings)
-      : undefined;
-    if (node)
-      clearInvokeStateCrossedByDeflection(active, node, recordedSeg.owner);
   }
   active.control = {
     reason: "deflected",

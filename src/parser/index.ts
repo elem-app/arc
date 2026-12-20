@@ -174,6 +174,7 @@ const ARC_RESERVED_IMPORT_ALIAS_NAMES: ReadonlySet<string> = new Set([
   "fmt",
   "forgetful",
   "invoke",
+  "batch",
   "judge",
   "newcopy",
   "returns",
@@ -576,7 +577,11 @@ function parseNode(
   if (!fn.id?.name) {
     throw new Error("Node declarations must be named");
   }
-  if (fn.id.name === "invoke" || fn.id.name === "fmt") {
+  if (
+    fn.id.name === "invoke" ||
+    fn.id.name === "batch" ||
+    fn.id.name === "fmt"
+  ) {
     throw new Error(`${fn.id.name} is a reserved name and cannot name a node`);
   }
 
@@ -1097,6 +1102,9 @@ function applyStatementIds(
       case "set-span":
         applyExpressionIds(statement.value, nextExpressionId, verify);
         return;
+      case "batch":
+        applyStatementIds(statement.members, `${id}/`, verify);
+        return;
       case "invoke":
         applyStatementIds(statement.body, `${id}/`, verify);
         return;
@@ -1280,7 +1288,7 @@ function parseCellDeclarations(
     ) {
       continue;
     }
-    if (id.name === "invoke" || id.name === "fmt") {
+    if (id.name === "invoke" || id.name === "batch" || id.name === "fmt") {
       throw new Error(`${id.name} is a reserved name and cannot name a cell`);
     }
 
@@ -2078,6 +2086,47 @@ function parseActionExpression(
       throw new Error(
         "Statement-position IIFEs are not supported; use invoke(() => { ... })",
       );
+    }
+    if (
+      expression.callee.type === "Identifier" &&
+      expression.callee.name === "batch"
+    ) {
+      if (!expression.arguments.length)
+        throw new Error("batch() requires at least one member");
+      const members = expression.arguments.map((arg) => {
+        if (
+          arg.type === "CallExpression" &&
+          arg.callee.type === "Identifier" &&
+          !arg.optional
+        ) {
+          switch (arg.callee.name) {
+            case "$instruct":
+            case "$instructLoop":
+              return parseInstructionCall(
+                arg,
+                availableHostModules,
+                defaultDeflectWhen,
+              );
+            case "$observe":
+              return parseObserveCall(arg, "observe", availableHostModules);
+            case "$observeOrAsk":
+              return parseObserveCall(
+                arg,
+                "observeOrAsk",
+                availableHostModules,
+              );
+          }
+        }
+        throw new Error(
+          "batch() requires direct instruction or observation calls",
+        );
+      });
+      return {
+        kind: "batch",
+        id: UNSTAMPED_ID,
+        members,
+        loc: locOf(expression),
+      };
     }
     if (
       expression.callee.type === "Identifier" &&
@@ -4001,7 +4050,11 @@ function validateNodeShape(
   documentImportNames: ReadonlySet<string>,
   issues: ValidationIssue[],
 ): void {
-  if (node.identifier === "invoke" || node.identifier === "fmt") {
+  if (
+    node.identifier === "invoke" ||
+    node.identifier === "batch" ||
+    node.identifier === "fmt"
+  ) {
     issues.push({
       code: "RESERVED_NAME",
       message: `${node.identifier} is a reserved name and cannot name a node`,
@@ -4010,7 +4063,11 @@ function validateNodeShape(
   }
   const cells = new Set<string>();
   for (const cell of node.cells) {
-    if (cell.name === "invoke" || cell.name === "fmt") {
+    if (
+      cell.name === "invoke" ||
+      cell.name === "batch" ||
+      cell.name === "fmt"
+    ) {
       issues.push({
         code: "RESERVED_NAME",
         message: `${cell.name} is a reserved name and cannot name a cell`,
@@ -4713,6 +4770,11 @@ function validateStatement(
     return;
   }
 
+  if (statement.kind === "batch") {
+    for (const member of statement.members)
+      validateStatement(member, cells, nodes, issues, labels, options);
+    return;
+  }
   if (statement.kind === "invoke") {
     // The body validates under the enclosing scope with an independent label
     // scope, and its reads collect into its own per-invoke read-set alongside
@@ -5202,6 +5264,9 @@ function checkMapCallbackBody(
           break;
         case "label":
           visit(statement.body);
+          break;
+        case "batch":
+          visit(statement.members);
           break;
         case "invoke":
           visit(statement.body);

@@ -805,6 +805,7 @@ const actionKinds = {
   "enter-node": true,
   "enter-loop": true,
   instruction: true,
+  batch: true,
   invoke: true,
   map: true,
   "set-span": true,
@@ -939,6 +940,23 @@ function statement(role: Body): Rule {
           );
       },
     ),
+    batch: stmt<"batch">({
+      ...meta,
+      kind: oneOf("batch"),
+      members: array(
+        lazy(
+          (): Rule =>
+            variants("kind", {
+              instruction: rules.instruction,
+              observe: rules.observe,
+              observeOrAsk: rules.observeOrAsk,
+              observeGroup: rules.observeGroup,
+              observeOrAskGroup: rules.observeOrAskGroup,
+            }),
+        ),
+        1,
+      ),
+    }),
     invoke: stmt<"invoke">({
       ...meta,
       kind: oneOf("invoke"),

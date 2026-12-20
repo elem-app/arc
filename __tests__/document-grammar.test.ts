@@ -267,6 +267,13 @@ const statements = {
     template: text,
     hostParams: { extra: true },
   },
+  batch: {
+    id: UNSTAMPED_ID,
+    kind: "batch",
+    members: [
+      { id: UNSTAMPED_ID, kind: "instruction", mode: "once", template: text },
+    ],
+  },
   invoke: { id: UNSTAMPED_ID, kind: "invoke", body: [] },
   map: {
     id: UNSTAMPED_ID,

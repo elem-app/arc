@@ -3,10 +3,7 @@ import { describe, expect, it } from "vitest";
 import { hmd } from "../src/host-utils/index.js";
 import { parse, validate } from "../src/parser/index.js";
 import { snapshotChanged } from "../src/runtime/rewalk.js";
-import {
-  cloneValueExpression,
-  normalizeValueExpression,
-} from "../src/runtime/state.js";
+import { cloneValueExpression } from "../src/runtime/state.js";
 import { checkFmtEvidence } from "../src/spec/fmt.js";
 import { fmtRule, type ProducerEvidence } from "../src/spec/resolution.js";
 import type {
@@ -722,11 +719,11 @@ describe("value formatting", () => {
       struct: { style: "json" },
       array: { separator: ", ", parentheses: "" },
     };
-    expect(normalizeValueExpression(expression)).toEqual(
-      normalizeValueExpression({ ...expression, config: explicit }),
+    expect(cloneValueExpression(expression)).toEqual(
+      cloneValueExpression({ ...expression, config: explicit }),
     );
-    expect(normalizeValueExpression(expression)).not.toEqual(
-      normalizeValueExpression({ ...expression, config: { str: "json" } }),
+    expect(cloneValueExpression(expression)).not.toEqual(
+      cloneValueExpression({ ...expression, config: { str: "json" } }),
     );
     const clone = cloneValueExpression({ ...expression, config: explicit });
     explicit.str = "json";

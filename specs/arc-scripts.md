@@ -632,6 +632,33 @@ $enter(Afterward);
 
 If `interest >= "lukewarm"` is true, control exits the `branch` block after `$enter(Spark)` and continues at `$enter(Afterward)`. Otherwise the walk falls through to `$enter(Surface)` before leaving the block.
 
+#### Batching
+
+Use `batch(...)` to make independent work available to the host together. The host may execute that work concurrently without violating Arc’s execution order, consolidate compatible instructions, or process them sequentially.
+
+`batch(...)` takes one or more direct calls to `$instruct`, `$instructLoop`, `$observe` or `$observeOrAsk`, including grouped observations. Use it wherever an instruction can appear in an action graph. Each member advances independently. A loop can start another lap while another member still has an open check. The batch completes when every member resolves. Place dependent work after the batch.
+
+```js
+let deadline = Str();
+batch(
+  $instruct("Prepare the outline.", { hostParams: { workerRole: "writer" } }),
+  $instructLoop("Verify sources.", {
+    hostParams: { workerRole: "researcher" },
+    resolveWhen: "Are all sources verified?",
+  }),
+  $observeOrAsk(deadline, "What is the deadline?"),
+);
+$instruct(`Finish the proposal by ${deadline}.`);
+```
+
+The writer can prepare the outline while the researcher verifies sources and the host asks for the deadline. The final instruction uses the deadline, so it follows the batch.
+
+Each member keeps its own resolved-once state and scope. A rewalk skips resolved members. Members share cells. Arc applies writes in argument order within one report and in acceptance order across reports.
+
+If any member deflects, the containing node deflects. A catch restarts all unfinished members, including instructions awaiting checks. Completed actions and committed writes stand.
+
+After an interruption, unfinished members resume where they stopped. Applied instructions awaiting checks do not repeat, and outstanding host calls and observations remain pending.
+
 #### Arrow Invocation
 
 `invoke(() => { ... })` runs an attached action-graph body inline. The invocation itself does not carry resolved-once semantics, and each run treats the `$` actions in its body as unresolved. If a run blocks, a later report resumes that run.
@@ -725,7 +752,7 @@ import Random from "host:rng";
 import Memoir from "host:memoir";
 ```
 
-The local import alias cannot be a reserved Arc identifier. Reserved aliases are `$enter`, `$enterLoop`, `$instruct`, `$instructLoop`, `$observe`, `$observeOrAsk`, `Array`, `Artifact`, `Bool`, `Dialog`, `Enum`, `Index`, `Num`, `RangedInt`, `State`, `Str`, `Struct`, `Union`, `args`, `fmt`, `forgetful`, `invoke`, `judge`, `newcopy`, `returns`, `self`, `span`, and `user`. This keeps the same Arc form unambiguous everywhere it is recognized.
+The local import alias cannot be a reserved Arc identifier. Reserved aliases are `$enter`, `$enterLoop`, `$instruct`, `$instructLoop`, `$observe`, `$observeOrAsk`, `Array`, `Artifact`, `Bool`, `Dialog`, `Enum`, `Index`, `Num`, `RangedInt`, `State`, `Str`, `Struct`, `Union`, `args`, `batch`, `fmt`, `forgetful`, `invoke`, `judge`, `newcopy`, `returns`, `self`, `span`, and `user`. This keeps the same Arc form unambiguous everywhere it is recognized.
 
 The runtime associates every imported module with a typed operation surface. Each operation defines its ordered parameters and whether it returns a value. Arc authors consume that contract through host calls; how the host supplies it is outside the Arc script language.
 

@@ -906,6 +906,51 @@ describe("interruption composition", () => {
     });
   });
 
+  it("interruption.replacement deflection recaptures a pending standalone call after the catch writes", () => {
+    const { runtime, brief } = boot(`import Api from "host:api";
+      function Main() {
+        let value = Str(); value.$set("old");
+        this.catchInterruption = () => judge("Resume?");
+        this.catchDeflection = () => { value.$set("new"); return true; };
+        Api.$record(\`value \${value}\`);
+      }`);
+    expect(brief.hostCalls[0]?.arguments).toEqual(["value old"]);
+    const catching = actionProgress(interrupt(runtime, brief));
+    const restarted = actionProgress(
+      next(runtime, catching, { move: "deflect" }),
+    );
+    expect(restarted.hostCalls[0]?.arguments).toEqual(["value new"]);
+  });
+
+  it.each(["invoke", "map"])(
+    "interruption.replacement deflection abandons the interrupted batch inside %s",
+    (owner) => {
+      const { runtime, brief } = boot(`function Main() {
+        let rows = Array(Str()); rows.$set(["row"]);
+        this.catchInterruption = () => judge("Resume?");
+        this.catchDeflection = () => true;
+        ${owner === "invoke" ? "invoke" : "rows.$map"}(() => {
+          batch($instruct("A"), $instruct("B"));
+        });
+      }`);
+      const partial = actionProgress(
+        next(runtime, brief, {
+          move: "proceed",
+          instructions: appliedInstructions(brief, [brief.instructions[0]!.id]),
+        }),
+      );
+      expect(partial.instructions.map((item) => item.text)).toEqual(["B"]);
+      const catching = actionProgress(interrupt(runtime, partial));
+      const restarted = actionProgress(
+        next(runtime, catching, { move: "deflect" }),
+      );
+      expect(restarted.instructions.map((item) => item.text)).toEqual([
+        "A",
+        "B",
+      ]);
+    },
+  );
+
   it("interruption.replacement parent deflection retains interrupted child for later entry", () => {
     const { runtime, brief } = boot(`function Main() {
       this.catchDeflection = () => true;

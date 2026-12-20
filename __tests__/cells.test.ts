@@ -36,6 +36,37 @@ import {
 } from "./helpers.js";
 
 describe("cells", () => {
+  it("cell.dead-read merges batch assignments only after all members finish", () => {
+    const reads = (body: string) =>
+      analyzeDocument(
+        parse(`"arc"; function Main() { let deadline = Str(); ${body} }`),
+      ).lintIssues.filter((issue) => issue.code === "read-before-assignment");
+    const observe = '$observeOrAsk(deadline, "What is the deadline?")';
+    const finish = "$instruct(`Finish the proposal by ${deadline}.`)";
+    expect(
+      reads(`
+        batch(
+          $instruct("Prepare the outline.", { hostParams: { workerRole: "writer" } }),
+          $instructLoop("Verify sources.", {
+            hostParams: { workerRole: "researcher" },
+            resolveWhen: "Are all sources verified?",
+          }),
+          ${observe},
+        );
+        ${finish};
+      `),
+    ).toEqual([]);
+    expect(
+      reads(`
+        let topic = Str();
+        batch(${observe}, $observe(topic, "What topic?"));
+        $instruct(\`Write about \${topic} by \${deadline}.\`);
+      `),
+    ).toEqual([]);
+    expect(reads(`batch(${observe}, ${finish});`)).toHaveLength(1);
+    expect(reads(`batch(${finish}, ${observe});`)).toHaveLength(1);
+  });
+
   it("fmt.analysis preserves boolean and semantic reads inside compound inputs", () => {
     const document = parse(
       '"arc"; function Main() { let flag = Bool(); let missing = Str(); let text = Str(); text.$set(fmt({ branch: flag ? "a" : "b", answer: judge(`question ${fmt(missing)}`) })); }',

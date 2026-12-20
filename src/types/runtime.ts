@@ -146,6 +146,7 @@ export type SegId =
   | { kind: "resolveWhen"; owner: ElementId }
   | { kind: "deflectWhen"; owner: ElementId }
   | { kind: "enterLoop"; owner: ElementId }
+  | { kind: "batch"; owner: ElementId }
   | { kind: "invoke"; owner: ElementId }
   | { kind: "mapMember"; owner: ElementId; index: number };
 
@@ -162,6 +163,11 @@ export function hookSegKey(
   hook: "resolveWhen" | "deflectWhen",
 ): SegKey {
   return `${owner}/${hook}` as SegKey;
+}
+
+/** A pending batch keeps its member pins across an interruption of the node body. */
+export function batchSegKey(owner: ElementId): SegKey {
+  return owner as string as SegKey;
 }
 
 /** SegKey of an invoke body SEG: the invoke's own id is the scope. */
@@ -290,8 +296,8 @@ type EnterContinuation = {
  * The caller read-set captured before a bracketing action's subtree first ran,
  * persisted across blocked execution so the action can diff before/after and
  * decide rewalk-vs-advance when it resolves. Carried by the kinds that open
- * something to bracket: both enters, `invoke`, `map`, and `instruction` (whose
- * `resolveWhen` / `deflectWhen` consultation is the bracketed work).
+ * something to bracket: both enters, `invoke`, `map`, `batch`, and `instruction`
+ * (whose `resolveWhen` / `deflectWhen` consultation is the bracketed work).
  */
 type SubtreeBracket = {
   preSnapshot?: StateSnapshot;
@@ -344,6 +350,7 @@ export type ActionState =
       SubtreeBracket)
   | ({ kind: "enter-loop"; status: ActionStatus } & EnterContinuation &
       SubtreeBracket)
+  | ({ kind: "batch"; status: "pending" } & SubtreeBracket)
   | ({ kind: "invoke"; status: ActionStatus } & SubtreeBracket)
   | ({ kind: "instruction"; status: "pending" } & SubtreeBracket &
       InstructionContinuation)
@@ -368,7 +375,12 @@ export type ActionState =
   | {
       kind: Exclude<
         ActionStateKind,
-        EnterActionKind | "invoke" | "instruction" | "map" | "host-call"
+        | EnterActionKind
+        | "batch"
+        | "invoke"
+        | "instruction"
+        | "map"
+        | "host-call"
       >;
       status: ActionStatus;
     };

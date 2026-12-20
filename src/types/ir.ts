@@ -837,6 +837,22 @@ export type MapAction = {
   | { results: MapResultsTarget; skipUnset: true }
 );
 
+/** A direct instruction or observation with its own resolved-once slot. */
+export type BatchMember =
+  | InstructionAction
+  | ObserveAction
+  | ObserveOrAskAction
+  | ObserveGroupAction
+  | ObserveOrAskGroupAction;
+
+/** One or more independent members that must all resolve before continuing. */
+export type BatchAction = {
+  kind: "batch";
+  id: ElementId;
+  members: BatchMember[];
+  loc?: SourceRange;
+};
+
 /** Any executable action statement in a node body. */
 export type ActionStatement =
   | ObserveAction
@@ -849,6 +865,7 @@ export type ActionStatement =
   | EnterNodeAction
   | EnterLoopAction
   | InstructionAction
+  | BatchAction
   | InvokeAction
   | MapAction
   | SetSpanAction

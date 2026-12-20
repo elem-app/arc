@@ -16,10 +16,7 @@ import {
   toNodeRef,
   toNodeRefParts,
 } from "../src/runtime/index.js";
-import {
-  cloneValueExpression,
-  instructionBatchSignature,
-} from "../src/runtime/state.js";
+import { cloneValueExpression } from "../src/runtime/state.js";
 import type {
   ArtifactConstructExpression,
   Document,
@@ -65,29 +62,7 @@ function stripIds(value: unknown): void {
 }
 
 describe("Element ids", () => {
-  it("dialog.scope distinguishes observation overrides in instruction hook signatures", () => {
-    for (const target of ["a", "{a,b}"]) {
-      const signature = (params: string) => {
-        const node = parse(`"arc"; function Main() {
-          let a = Bool();
-          let b = Bool();
-          $instructLoop("Review", {resolveWhen: () => {
-            $observe(${target}, {hostParams: ${params}});
-            return a;
-          }});
-        }`).roots[0]!;
-        const action = node.statements[0];
-        if (action?.kind !== "instruction")
-          throw new Error("Expected instruction");
-        return instructionBatchSignature(node, action);
-      };
-      const audit = signature('{role:"auditor", tool:"read"}');
-      expect(audit).not.toBe(signature('{role:"writer", tool:"read"}'));
-      expect(audit).toBe(signature('{tool:"read", role:"auditor"}'));
-    }
-  });
-
-  it("expr.satisfies owns cloned references and specs and includes them in hook signatures", () => {
+  it("expr.satisfies owns cloned references and specs", () => {
     const expression = (receiver: string, spec: string) => {
       const document = parse(`"arc"; function Main() {
         let row = Struct({ x: Str(), y: Str() });
@@ -100,13 +75,9 @@ describe("Element ids", () => {
       const hook = action.resolveWhen?.[0];
       if (hook?.kind !== "return" || hook.value?.kind !== "satisfies")
         throw new Error("Expected satisfies hook");
-      return {
-        guard: hook.value,
-        signature: instructionBatchSignature(node, action),
-      };
+      return hook.value;
     };
-    const spec = 'Array(Enum(["a", "b"]))';
-    const { guard, signature } = expression("x", spec);
+    const guard = expression("x", 'Array(Enum(["a", "b"]))');
     const clone = cloneValueExpression(guard);
     expect(clone).toEqual(guard);
     if (
@@ -121,13 +92,6 @@ describe("Element ids", () => {
       receiver: { path: ["x"] },
       spec: { element: { values: ["a", "b"] } },
     });
-    expect(signature).not.toBe(expression("y", spec).signature);
-    expect(signature).not.toBe(
-      expression("x", 'Array(Enum(["b", "a"]))').signature,
-    );
-    expect(expression("x", "Struct({ a: Num(), b: Bool() })").signature).toBe(
-      expression("x", "Struct({ b: Bool(), a: Num() })").signature,
-    );
   });
 
   describe("expr.artifact-construction", () => {
@@ -158,34 +122,6 @@ describe("Element ids", () => {
       }
       expect(cloned.path).not.toBe(expression.path);
       expect(cloned.path.parts).not.toBe(expression.path.parts);
-    });
-
-    it("artifact.construct normalization distinguishes constructor paths", () => {
-      const signature = (path: string): string => {
-        const document = parse(`
-"arc";
-function Main() {
-  let artifact = Artifact("initial.md");
-  $instructLoop(\`work\`, {
-    resolveWhen: () => {
-      artifact.$set(Artifact(${JSON.stringify(path)}));
-      return true;
-    },
-  });
-}
-`);
-        const node = document.roots[0]!;
-        const statement = node.statements[0]!;
-        if (statement.kind !== "instruction") {
-          throw new Error("expected instruction");
-        }
-        return instructionBatchSignature(node, statement);
-      };
-
-      expect(signature("a.md")).not.toBe(signature("b.md"));
-      expect(signature("a.md")).toContain(
-        '"path":{"kind":"literal","value":"a.md"}',
-      );
     });
   });
 

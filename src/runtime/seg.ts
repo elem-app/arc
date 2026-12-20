@@ -8,7 +8,6 @@ import { traversalToNodeRef } from "./refs.js";
 import { runtimeError } from "./report-validation.js";
 import {
   type Accumulator,
-  isInstructionBatchActive,
   recordActiveFrame,
   setActiveTraversal,
 } from "./state.js";
@@ -267,6 +266,10 @@ export function requestDeflection(
   accum: Accumulator,
   traversal: Traversal,
 ): { status: "blocked" } {
+  if (accum.batchMember) {
+    accum.batchMember.deflect = true;
+    return blockTraversal(accum, traversal);
+  }
   traversal.control = {
     reason: "deflected",
     phase: "requested",
@@ -288,16 +291,7 @@ export function blockTraversal(
   traversal: Traversal,
 ): { status: "blocked" } {
   setActiveTraversal(accum, traversal);
-  // An active batch owns this node's frontier: record its first emitted owner,
-  // wherever the walk blocked, so resume visits every batch member in owner
-  // order instead of losing earlier report items behind the last blocked hook.
-  if (
-    isInstructionBatchActive(accum, traversal) &&
-    accum.instructionBatchResumeSeg
-  ) {
-    accum.activeSeg = { ...accum.instructionBatchResumeSeg };
-  }
-  recordActiveFrame(accum);
+  if (!accum.batchMember) recordActiveFrame(accum);
   accum.blocked = true;
   return { status: "blocked" };
 }

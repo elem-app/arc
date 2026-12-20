@@ -14,8 +14,6 @@ An arc runs in two stages:
 
 There is only one active arc being traversed at a time.
 
-After the action graph resolves, the node's `this.effects` finalization graph runs. It uses the same actions and host-call protocol as the main graph and may require additional resolution rounds before the node settles.
-
 ## Host Integration Example
 
 A host first constructs a `Runtime` and registers its documents (see [Registration](#registration)). A typical host turn then runs:
@@ -166,7 +164,7 @@ The stable causes for runtime-initiated poison are:
 | `span-outside-map` | `span` is read outside a `$map` callback. Validated documents should normally prevent this. |
 | `invalid-host-argument` | A host-call argument does not satisfy the operation's declaration. No call is emitted. |
 | `invalid-template-interpolation` | A value or semantic template attempts to interpolate an unset or unsupported value. |
-| `unset-value` | An unset value is used where a concrete value is required. Comparisons may consume ordinary unset values without poisoning: equality and ordering return `false`, except inequality returns `true`, whenever either operand is unset. |
+| `unset-value` | An unset value is used where a concrete value is required. |
 | `invalid-artifact-path` | An artifact initializer or factory receives an empty or absolute path or one containing a `..` segment. |
 | `invalid-dialog-cursor` | `Dialog.cursor`, a stored cursor, a cursor write, or a `*TurnsSince()` operand does not have a valid cursor shape. |
 | `cross-view-comparison` | A cursor difference compares coordinates stamped with different dialog views; the issue reason names both views. |
@@ -177,9 +175,7 @@ Invalid judgment or observation results supplied in a report do not poison the t
 
 ### Node State
 
-Node state is the outcome of a node as a whole. It is `COVERED` after actions and effects complete, `DEFLECTED` after deflection finalization, `SKIPPED` when a guard bypasses the entry, `INTERRUPTED` when an interruption leaves work pending, or unset before an outcome is recorded. The parent's action graph reads it through `ReferenceName.state` to decide whether to re-enter or move on. `forgetful(ReferenceName)` explicitly clears the prior canonical node state and starts a new entry whose eventual outcome becomes the new `ReferenceName.state`.
-
-Canonical node state is addressable from Arc source through `ReferenceName.state`. Blank anonymous copies created through `newcopy(ReferenceName)` are not addressable from Arc source and do not change the meaning of `ReferenceName.state`. Forgetful entries created through `forgetful(ReferenceName)` remain addressable and replace the prior canonical outcome with the new entry's outcome.
+Node state records the outcome of a node as a whole. It is `COVERED` when the node completes, `DEFLECTED` when deflection completes, `SKIPPED` when the entry is bypassed, `INTERRUPTED` when an interruption leaves work pending, or unset before an outcome is recorded.
 
 ## Brief/Report Protocol
 
@@ -208,7 +204,7 @@ The runtime emits briefs under these conditions:
 - **Action brief** — action traversal encounters unresolved `judge()`, `$observe()`, `$observeOrAsk()`, host calls, or instructions.
 - **Transition brief** — the walk's position moved between nodes and evaluation is about to continue at the new position (see Transitions below). A transition brief carries no other work.
 
-A brief may carry several reachable work items, including several instructions. Hosts must handle every presented item without depending on how many share a brief.
+Arc imposes no execution order among work items presented together in an `ActionBrief`. The host may process them in any order or concurrently, and may combine compatible items into one task. If the host reports results separately, the order in which Arc accepts those reports can affect subsequent traversal state.
 
 Resume:
 
@@ -329,6 +325,8 @@ type TerminalBrief = {
 
 `ActionReport` is what the host sends back after inspecting an action brief. It includes itemized results and a move that tells the runtime what to do next.
 
+A `proceed` report may include any completed subset of the pending work. Report each result under its id from the issuing brief, even when one task covers several items. The runtime advances from the accepted results and returns any remaining and newly reachable work.
+
 ```typescript
 type ActionMove = "proceed" | "deflect" | "interrupt" | "poison";
 
@@ -338,11 +336,8 @@ type ActionReport = {
    *   This is host-driven and does not imply exactly one new user/assistant
    *   message since the prior brief. It does not imply that any instruction was
    *   applied; application is reported per instruction id below.
-   * "deflect" — requests deflection at the active node, subject to its catch
-   *   hook and the ordinary propagation rules. Only
-   *   available when `allowedMoves` includes it: a brief carrying no
-   *   instruction, unresolved host-call action, or transition, or the exclusive
-   *   required-deflection frontier.
+   * "deflect" — requests deflection at the active node or acknowledges a
+   *   required deflection. Available when `allowedMoves` includes "deflect".
    * "interrupt" — requests interruption without acknowledging pending work.
    *   Requires interruption: { id: string; reason?: string }, without work results.
    * "poison" — host cannot execute the current frontier contract. The active
@@ -371,8 +366,6 @@ type ActionReport = {
   hostCalls?: Record<BriefId, HostCallReport>;
 };
 ```
-
-Nodes that complete all reachable actions and effects become covered automatically. Nodes bypassed by explicit guard logic become skipped. A `poison` move reports a malformed or unusable frontier.
 
 ### Issues
 
@@ -410,22 +403,30 @@ type RuntimeIssue =
 
 ### Deflections
 
-Every new deflection starts with an accepted host `deflect` report. A host may choose deflection on an ordinary eligible frontier. When a guard or an instruction's `deflectWhen` requires deflection, the runtime instead yields an exclusive `ActionBrief` carrying `deflection: { origin }` whose `allowedMoves` is exactly `["deflect"]`. The host identifies this boundary by inspecting `brief.deflection`. The field is absent on ordinary work, transitions, and applied catch frontiers.
+The host may initiate deflection at the active node when `"deflect"` is one of several allowed moves. When Arc requires deflection, it returns an exclusive `ActionBrief` with `deflection: { origin }` and `allowedMoves: ["deflect"]`. Only a required deflection sets `brief.deflection`.
 
 ```typescript
 type DeflectionContext = {
   /** The node where the deflection originated. Preserved while it propagates. */
   origin: NodeRef;
-  /** The `$enter`/`$enterLoop` target it last propagated through. Unset at the origin. */
+  /** The node from which the deflection reached the current node. Unset at the origin. */
   from?: NodeRef;
 };
 ```
 
-The host persists the returned traversals and prepares the handoff before reporting `{ move: "deflect" }`. Catch handling, effects, propagation, and deflection-driven abandonment begin after acknowledgement.
+For a required deflection, persist the returned traversals and prepare the handoff before reporting `{ move: "deflect" }`. A rejected report leaves the request pending. `start(savedTraversals, projectDialog)` yields the same pending request again. Each deflection requires only one accepted report.
 
-Guard completion, accepted instruction application and settled lap evidence, and enclosing invoke/map ownership survive reconstruction. `start(savedTraversals, projectDialog)` re-yields the same request without reevaluating its cause. An outstanding transition is acknowledged first, with the deflection request still pending afterward. Propagation and resumed catches create no new request; a new policy deflection after a caught restart does.
+When Arc accepts a `deflect` report, the host must invalidate all outstanding work belonging to the node identified by the issuing brief's `active` field and ignore late results from that work. Treat newly issued work as fresh even when Arc reuses the same ids.
 
-Accepted deflection is an execution boundary. A subsequent authored failure in catch, effects, or a restarted body returns a poisoned result based on the acknowledged state, preserving acceptance. Rejected reports leave the request pending. Repeating the same immutable brief and report with unchanged projected inputs remains deterministic; hosts suppress duplicate external records for repeated progression.
+An uncaught deflection yields a `TerminalBrief` with `outcome: "deflected"`. If execution fails after Arc accepts the report, the poisoned result reflects the accepted deflection. Repeating the same immutable brief and report with unchanged projected inputs remains deterministic. Hosts suppress duplicate external records for repeated progression.
+
+### Interruptions
+
+When `allowedMoves` includes `"interrupt"`, the host can request interruption by reporting `{ move: "interrupt", interruption: { id, reason } }`. The `reason` is optional. An interruption report carries no work results.
+
+An uncaught interruption yields a `TerminalBrief` with `outcome: "interrupted"`. The host can resume the same entry by calling `start(brief.traversals, projectDialog)`.
+
+An interruption does not, by itself, invalidate outstanding work. The host may retain pending results and submit them when the corresponding requests become available again.
 
 ### Transitions
 
@@ -444,7 +445,7 @@ type NodeTransition = {
 };
 ```
 
-One transition describes one stretch of position changes with no intervening authored evaluation. A guarded child or a branch condition between hops forces a separate transition. Guard-less enter chains and uncaught deflections through hookless, effect-less ancestors coalesce into one multi-element transition. A genuine entry into an empty child can report both its entry and its exit with the caller as `position`.
+A single transition can report multiple entries and exits. The same node can appear in both `entered` and `exited`, with its caller as `position`.
 
 A transition brief is **exclusive**. All work arrays are empty and `allowedMoves` is `["poison", "proceed"]`. The host can refresh history before acknowledging with `{ move: "proceed" }`. Arc then evaluates the continuation, which may read multiple dialog scopes. A host unable to continue can poison the frontier.
 
@@ -454,7 +455,16 @@ Transitions surface only during the action stage. Trigger probing projects each 
 
 ### Work Items
 
-Each work item identifies its request with `id` and its source node with `sourceRef`. Work from an `invoke(() => { ... })` body or a `$map` or `$filterMap` callback carries the enclosing node's ref, while an `$enter(newcopy(...))` inside a callback briefs under the entered copy. Match reports to briefs by id rather than interpreting the ref. Alongside work-specific inputs, it carries `hostParams`. Action-stage work also carries optional `guidance?: SemanticText` rendered from that node's `this.guidance`; trigger work neither evaluates nor carries guidance. The host applies guidance as standing context; observation groups share it across their fields. Undeclared guidance is absent, and an explicitly empty string is preserved.
+A work item is an individual request in a brief. Judgments, observations, host calls and instructions share the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Identifies the request within the brief. Use it to report the result. |
+| `sourceRef` | Identifies the node that issued the request. |
+| `hostParams` | The effective host parameters for this request. |
+| `guidance` | Optional standing guidance rendered from the source node's `this.guidance` during the action stage. |
+
+The host applies guidance as standing context. An observation group shares guidance across its fields. Undeclared guidance is absent, and an explicitly empty string is preserved. The runtime neither evaluates nor emits guidance during the trigger stage.
 
 #### Semantic Text
 
@@ -474,7 +484,7 @@ If a rendered semantic text contains no deferred mentions, the runtime may retur
 
 Artifact semantic parts carry logical workspace-relative paths. The runtime does not open files or resolve those paths against the host filesystem.
 
-Host variables are authored as direct member references on a `host:*` import inside a template literal, such as `${Audience.supervisor}` or `${Audience["group"].supervisor}` for `import Audience from "host:audience"`. The runtime emits `{ kind: "hostVar", module: "audience", path: ["supervisor"] }` or a longer `path` for nested references, and does not resolve the reference further. Hosts decide whether a host variable renders as text, selects an audience, maps to another runtime object, or is rejected as unsupported.
+A `hostVar` part identifies a host variable by module and member path, for example `{ kind: "hostVar", module: "audience", path: ["group", "supervisor"] }`. Hosts decide whether a host variable renders as text, selects an audience, maps to another runtime object, or is rejected as unsupported.
 
 #### Judgments
 
@@ -536,7 +546,7 @@ type ObservationReport =
   | { status: "resolved"; value: ObservedValue }
   /**
    * "unknown" — could not determine; existing state is preserved.
-   * "needs-user" — a participant must be asked; `$observeOrAsk()` only.
+   * "needs-user" — a participant must be asked. Valid only in "observeOrAsk" mode.
    */
   | { status: "unknown" | "needs-user"; value?: never };
 ```
@@ -547,7 +557,7 @@ Numeric values must be finite and satisfy inclusive bounds when present. `ranged
 
 An invalid outcome writes nothing and leaves the observation pending for a corrected report. A malformed artifact carrier, an invalid artifact path, or a numeric value of the wrong type or integer shape produces `invalid-item` with `reasonCode: "observation-type"`. A numeric bound violation uses `"observation-range"`. For a union target, a value matching the primitive type of exactly one member reports that member's fault. Any other inadmissible union value uses `"observation-type"`.
 
-For `$observe()`, a resolved value is written, `unknown` preserves existing state, and either outcome completes the action; `needs-user` is invalid. For `$observeOrAsk()`, only a resolved value completes the action. `unknown` and `needs-user` write nothing and the observation reappears on the next brief.
+In `mode: "observe"`, a resolved value is written, `unknown` preserves existing state, and either outcome completes the observation. `needs-user` is invalid. In `mode: "observeOrAsk"`, only a resolved value completes the observation. `unknown` and `needs-user` write nothing and the observation reappears on the next brief.
 
 `ObservationGroupBrief` asks the host to extract several targets together, from `$observe({ ... })` or `$observeOrAsk({ ... })`. It shares the `observations` channel with single observations; hosts distinguish them by `kind`.
 
@@ -592,11 +602,11 @@ type ObservationGroupReport = {
 
 Each field follows the same value constraints as a single observation. Missing fields or invalid outcomes reject the group, write nothing, and leave it pending. Reports carry no `kind`; hosts identify the report shape from the originating brief or the presence of `fields`.
 
-Grouped `$observe()` writes all resolved fields together, preserves unknown fields, and completes; a `needs-user` field leaves the whole group pending without writes. Grouped `$observeOrAsk()` writes only when every field resolves in the same report. The runtime keeps no per-field progress between reports.
+In `mode: "observe"`, the group writes all resolved fields together, preserves unknown fields, and completes. A `needs-user` field leaves the whole group pending without writes. In `mode: "observeOrAsk"`, the group writes only when every field resolves in the same report. The runtime keeps no per-field progress between reports.
 
 #### Host Calls
 
-`HostCallBrief` represents one host operation invocation. A host call may be consumed as an expression, as in `Dice.roll(20)`, or as an action, as in `Memoir.facts.$apply(text)`. Action use is accepted throughout action graphs, including `invoke(...)`, `$map(...)`, and `this.effects`. Every use shares the same brief shape and report channel. Built-in `Dialog` snapshot and cursor helpers are resolved locally and do not emit host calls.
+`HostCallBrief` represents one host operation invocation. Arc uses the same brief and report channel whether it needs a return value or only confirmation that the operation completed. Built-in `Dialog` snapshot and cursor helpers are resolved locally and do not emit host calls.
 
 ```typescript
 type HostCallBrief = {
@@ -619,13 +629,11 @@ type HostCallBrief = {
 };
 ```
 
-The runtime resolves the call's `module + target + operation` path through its injected host-module registry and checks every argument, including nested fields and elements, against the operation's declaration before emitting the brief. If argument admission fails, the traversal poisons with `invalid-host-argument` and emits no invalid call. Nested host calls remain unavailable as arguments because arguments must be renderable without additional host work.
+The runtime resolves the call's `module + target + operation` path through its injected host-module registry and checks every argument, including nested fields and elements, against the operation's declaration before emitting the brief. If argument admission fails, the traversal poisons with `invalid-host-argument` and emits no invalid call.
 
 `HostCallBrief.arguments` contains exactly the arguments supplied by the authored call, preserving their positions and count, including the supplied fields of nested structs. Omittable arguments and fields left out of the call remain absent; the runtime inserts no values or defaults. Every supplied value must be set and satisfy the payload rules.
 
-The consumer decides whether a result is required. An expression consumer requires the operation to declare a result compatible with the demanded spec. An action consumer imposes no result requirement; it accepts an operation with or without a declared result and discards any value the host reports. The brief does not identify the consumer, and `operation` is always unsigiled.
-
-The host must not infer the originating consumer from a `HostCallBrief`. `ActionBrief.allowedMoves` is authoritative for control: a call awaiting action resolution withholds `"deflect"`, while a call awaiting an expression value does not by itself withhold it.
+The `operation` name is always unsigiled. The brief does not identify how Arc uses the result. Execute the operation according to its declaration and use `ActionBrief.allowedMoves` to determine whether deflection is available.
 
 Every host-call report has an explicit resolution envelope:
 
@@ -637,13 +645,15 @@ type HostCallReport = {
 };
 ```
 
-This envelope represents a void resolution without using `undefined` as the acknowledgment: `{ status: "resolved" }` is resolved with no produced value. For an expression consumer, an absent or `undefined` value becomes the existing unset result and a concrete value is admitted against the declared result before use. A mismatch is rejected as an `invalid-item` with `reasonCode: "host-call-result-type"`. Artifact interpretation follows that result spec, so a `{ path: "x" }` payload acquires artifact authority only through an artifact result. An action consumer ignores the `value` member.
+Report `{ status: "resolved" }` when the operation produces no value. When Arc uses the result, an absent or `undefined` value is treated as unset. Arc checks a concrete value against the declared result and rejects a mismatch as an `invalid-item` with `reasonCode: "host-call-result-type"`. The result spec determines whether `{ $path: "x" }` represents an artifact. When Arc needs only confirmation, it ignores the value after transport validation.
 
 Report values first pass transport sanitation. Every nested value must satisfy the durable payload-shape rules and every number must be finite. A non-finite number is rejected with `reasonCode: "host-call-non-finite-number"`; a malformed recursive shape uses `invalid-struct-value`. Each invalid item is removed from the accepted report subset, valid siblings remain accepted, and the rejected call reappears under the same id. Negative zero is accepted and represented as zero.
 
-A host call used as an action follows resolved-once action-state lifetime. On first reach, the runtime captures its admitted arguments, `hostParams`, and rendered `guidance` and suspends at that action. It re-emits the captured invocation under the same brief id without reevaluating its inputs until it receives `{ status: "resolved" }` or the host poisons the frontier. Once resolved, the action slot stays resolved through ordinary retries and re-entry. A new `invoke(...)` run, a different `$map(...)` member, or a forgetful entry clears the applicable action state, so the call executes again when reached.
+For a host call used as an action, Arc captures the arguments, `hostParams`, and rendered `guidance`. While the invocation remains pending, Arc re-emits those inputs under the same id, including after a restart. Once resolved, the invocation stays resolved across ordinary retries and re-entry.
 
-Persisted action state includes pending captured invocations. Restoration validates pending and resolved state shapes, call identity, captured argument admission, captured `hostParams`, and the semantic-text shape of captured `guidance` before traversal resumes. Captured arguments must preserve the authored argument count, supplied struct fields, and authored array lengths at every nesting depth.
+Before resuming, Arc validates the persisted state of pending and resolved calls. For pending calls, it checks the invocation's identity, arguments, `hostParams` and `guidance`. Captured arguments must preserve the original argument count, supplied struct fields and array lengths at every nesting depth.
+
+Treat a new invocation as distinct even if it reuses the id of a resolved or invalidated call.
 
 #### Instructions
 
@@ -662,18 +672,12 @@ type InstructionBrief = {
   /**
    * How the host should treat this instruction in the current brief.
    * - `apply`: the instruction is in effect and should be applied as guidance.
-   * - `postcheck`: the instruction remains pending, but this brief is focused
-   *   on follow-up resolution checks.
+   * - `postcheck`: the instruction has been applied and awaits follow-up checks.
    */
   phase: "apply" | "postcheck";
   /** Rendered semantic instruction text. */
   text: SemanticText;
-  /**
-   * Host-interpreted metadata from `this.hostParams`, with
-   * `$instruct(..., { hostParams })` merged over it when both values are objects.
-   * A postcheck inherits these parameters. Each nested observation can
-   * supply its own override.
-   */
+  /** Effective host parameters for this instruction. */
   hostParams: PayloadValue;
   /**
    * Reachable semantic probes attached to this instruction frontier.
@@ -690,7 +694,9 @@ type InstructionPostcheck = {
 };
 ```
 
-`postcheck` is not the full authored resolution logic. It includes only the check ids that are currently pending in this brief. Later briefs for the same instruction may expose a different `postcheck` frontier. An answered check does not re-pose within the same decision cycle: a hook that settles while the other hook is still open keeps its answers, so follow-up briefs carry only the open hook's checks until the instruction resolves, deflects, or returns to `apply` for a fresh cycle.
+Use each instruction's `postcheck` ids to identify its pending checks in the current brief. A direct observation can run immediately, even when the same brief includes instructions awaiting application.
+
+Later briefs for the same instruction may expose different checks. Arc retains accepted answers for the current cycle and presents only pending checks.
 
 After applying an instruction, the host reports it:
 
@@ -702,19 +708,11 @@ type InstructionReport = {
 
 The host reports each `apply`-phase instruction it performed as `instructions[id]: { status: "applied" }`. Omitted ids stay in `apply`, so a brief with several instructions may be acknowledged partially. A `postcheck` instruction has already been applied for its current cycle and must not be reported applied again. How the host establishes application is outside the runtime's concern.
 
-A `once` instruction, from `$instruct()`, resolves only after it is reported applied. A `persistent` instruction, from `$instructLoop()`, stays pending until its `resolveWhen` resolves true.
-
-A first reach emits `phase: "apply"`. Follow-up briefs while checks are open emit `phase: "postcheck"`, and after a non-terminal check cycle the same instruction may return to `phase: "apply"`.
+Each instruction advances independently. It first appears in `apply` and moves to `postcheck` if checks remain open after application. A `once` instruction requires one reported application to resolve. A `persistent` instruction can return to `apply` for another cycle while other instructions remain in `postcheck`.
 
 Application and postcheck values are separate report channels with no ordering. A host may report application first, values for the `postcheck` ids first, or both together.
 
-A pending instruction suppresses `move: "deflect"` in both phases. True deflect evidence yields the exclusive required-deflection frontier even when the instruction has not been reported applied; acknowledge that frontier with `{ move: "deflect" }`.
-
-Each `$instruct`, and each `$instructLoop` iteration, is one lap collecting two evidences, each banked once settled and not posed again: the deflect evidence (`deflectWhen`) and the finished evidence (application for a one-shot, `resolveWhen` for a loop).
-
-1. A deflect evidence that settles true decides the lap and yields the required acknowledgement, honoring the finished evidence collected up to the same handback: a finished lap stays resolved through the deflection, an unfinished one retains its evidence until acknowledgement and re-presents after the deflection is handled.
-2. With both evidences in and no deflection, a finished lap resolves — for a loop, a true `resolveWhen` resolves the whole action and a false one starts a fresh lap with fresh evidence.
-3. Else the lap waits for its open evidence. An unapplied instruction stays in `apply`; an applied instruction with unresolved checks stays in `postcheck`.
+While an instruction is pending in either phase, `allowedMoves` excludes `"deflect"`.
 
 ## Runtime API
 
@@ -727,8 +725,6 @@ The host uses its own conversation context to carry out semantic work. It projec
 How `hostParams` determines the projection is the host's decision. Whatever rule the host applies, a supplied `Dialog` must describe one conversation as one participant sees it — a reviewer-scoped conversation, say — not a writer-scoped conversation under a reviewer's `view`, and not a raw multi-agent event log.
 
 The runtime uses `Dialog` to resolve script-visible conversation references. `Dialog.lastTurns(n)` reads from the supplied `lastTurns`, `Dialog.lastUserMessage` is derived from the most recent `user` turn in that same list, and `Dialog.cursor` exposes the current scoped turn coordinate.
-
-Arc scripts can store a cursor in `Dialog.Cursor()` cells and compare cursors with runtime-local methods. Cursor cells are not observable and are not exposed as observation metadata.
 
 #### Data
 
@@ -767,9 +763,7 @@ Comparing cursors from different views poisons the traversal with `cross-view-co
 
 Each trigger or action chain retains its startup projector. `progressTrigger` and `progress` take only the brief and report. The host decides when to refresh the history behind the projector.
 
-Arc supplies the effective `hostParams` whenever a new evaluation needs conversation data. Each node starts with its own parameters, or `undefined`. An instruction scopes its text, guidance and hooks. An observation scopes its target, question, metadata and guidance, including when nested in an instruction hook. Each override shallowly merges two objects or replaces the enclosing value. Omission inherits the enclosing scope. Returning from a nested action restores that scope immediately.
-
-The host decides how these parameters select a conversation. Use the same rule for each work item’s effective `hostParams`. An instruction and its postcheck observation may use different projections in the same brief. A return to the enclosing scope can happen within the call, so the projector must handle scopes that the host has yet to see on a brief.
+Arc supplies the effective `hostParams` whenever a new evaluation needs conversation data. Use the same projection rule for the `hostParams` on each work item. An instruction and its postcheck observation may use different projections in the same brief. Arc can switch scopes within a single runtime call, so the projector must handle scopes the host has yet to see on a brief.
 
 Keep history fixed within one runtime call. Treat the parameters as read-only and return deterministic results on repeated requests. Existing pinned reads and captured work keep their original values. The projector stays out of persisted traversal state. Reconstruction with `start` binds the supplied projector to the new chain. If projection throws, Arc poisons the evaluating trigger candidate or returns a poisoned terminal result for the active action root.
 

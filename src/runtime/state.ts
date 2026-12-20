@@ -22,14 +22,12 @@ import type {
   ActionStatement,
   ArrayElementRead,
   ArrayReference,
-  CellTarget,
   Document,
   DocumentRewalkPlan,
   ElementId,
   FieldReceiver,
   FieldReference,
   HostCallArgument,
-  InstructionAction,
   LocalExpression,
   Node,
   ObserveAction,
@@ -39,7 +37,6 @@ import type {
   SegKey,
   SemanticString,
   SetAction,
-  TriggerStatement,
   UnsetAction,
   ValueExpression,
 } from "../types/ir.js";
@@ -69,16 +66,11 @@ import {
   type TransitionStretch,
   type Traversal,
 } from "../types/runtime.js";
-import type {
-  ArrayElementSpec,
-  ChannelSpec,
-  HostModuleSpec,
-} from "../types/spec.js";
+import type { ArrayElementSpec, HostModuleSpec } from "../types/spec.js";
 import {
   clonePayloadValue,
   cloneWithCanonicalNumbers,
   firstNonFiniteNumberPath,
-  mergeAndClonePayload,
   type ArrayElementValue,
   type ArrayValue,
   type CellValue,
@@ -158,13 +150,8 @@ export type Accumulator = {
   /** The SEG the walk is currently in, tracked so a block records its `SegId`. */
   activeSeg: SegId;
   briefActive?: NodeRef;
-  instructionBatchNode?: NodeRef;
-  instructionBatchSignature?: string;
-  /** First emitted instruction owner in the current batch. */
-  instructionBatchResumeSeg?: Extract<
-    SegId,
-    { kind: "resolveWhen" | "deflectWhen" }
-  >;
+  /** Member-local suspension and deflection. Only the batch records a frame. */
+  batchMember?: { deflect?: boolean };
   /** Apply-phase instruction ids confirmed by the report being consumed. */
   instructionApplications: Set<BriefId>;
   judgmentResults: Map<string, boolean>;
@@ -302,9 +289,6 @@ export function createAccumulator(
     active: undefined,
     activeSeg: { kind: "body" },
     briefActive: undefined,
-    instructionBatchNode: undefined,
-    instructionBatchSignature: undefined,
-    instructionBatchResumeSeg: undefined,
     instructionApplications: new Set(),
     judgmentResults: new Map(),
     observationResults: new Map(),
@@ -827,27 +811,6 @@ function cloneArrayElementRead(read: ArrayElementRead): ArrayElementRead {
     array: cloneArrayReference(read.array),
     // Cloning preserves the expression kind, so a local index stays local.
     index: cloneValueExpression(read.index) as LocalExpression,
-  };
-}
-
-/** Normalized comparison form of an array, slot, or struct field reference. */
-function normalizeArrayReference(reference: ArrayReference): unknown {
-  if (reference.kind !== "field") return { ...reference };
-  return {
-    kind: "field",
-    receiver:
-      reference.receiver.kind === "arrayElementRead"
-        ? normalizeArrayElementRead(reference.receiver)
-        : { ...reference.receiver },
-    path: [...reference.path],
-  };
-}
-
-function normalizeArrayElementRead(read: ArrayElementRead): unknown {
-  return {
-    kind: "arrayElementRead",
-    array: normalizeArrayReference(read.array),
-    index: normalizeValueExpression(read.index),
   };
 }
 
@@ -1598,360 +1561,4 @@ export function makeInstructionId(
 
 export function dedupeBriefIds(ids: BriefId[]): BriefId[] {
   return [...new Set(ids)];
-}
-
-export function isInstructionBatchActive(
-  accum: Accumulator,
-  traversal: Traversal,
-): boolean {
-  return accum.instructionBatchNode === traversalToNodeRef(traversal);
-}
-
-// TODO: the previous batching condition is too generous and hooks with side
-// effects can be batched but the desired semantics of batched hooks is under-
-// specified
-export function canBatchInstruction(
-  accum: Accumulator,
-  node: Node,
-  statement: InstructionAction,
-): boolean {
-  // Instruction batching is intentionally dormant. Keep the surrounding
-  // runtime batch-shaped so hosts remain free to accept multi-item briefs and
-  // this optimization can be restored without changing the protocol.
-  //
-  // const signature = accum.instructionBatchSignature;
-  // return (
-  //   signature === undefined ||
-  //   signature === instructionBatchSignature(node, statement)
-  // );
-  void accum;
-  void node;
-  void statement;
-  return false;
-}
-
-export function instructionBatchSignature(
-  node: Node,
-  statement: InstructionAction,
-): string {
-  return JSON.stringify({
-    mode: statement.mode,
-    hostParams: normalizePayloadValue(
-      mergeAndClonePayload(node.hostParams, statement.hostParams),
-    ),
-    resolveWhen: normalizeResolutionStatements(statement.resolveWhen),
-    deflectWhen: normalizeResolutionStatements(statement.deflectWhen),
-  });
-}
-
-function normalizePayloadValue(value: PayloadValue | ChannelSpec): unknown {
-  if (Array.isArray(value))
-    return value.map((item) => normalizePayloadValue(item));
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, normalizePayloadValue(item)]),
-    );
-  }
-  return value;
-}
-
-export function normalizeResolutionStatements(
-  statements: TriggerStatement[] | undefined,
-): unknown {
-  return (
-    statements?.map((statement) => normalizeResolutionStatement(statement)) ??
-    null
-  );
-}
-
-export function normalizeResolutionStatement(
-  statement: TriggerStatement,
-): unknown {
-  if (statement.kind === "if") {
-    return {
-      kind: "if",
-      test: normalizeValueExpression(statement.test),
-      consequent: statement.consequent.map((entry) =>
-        normalizeResolutionStatement(entry),
-      ),
-      alternate: statement.alternate?.map((entry) =>
-        normalizeResolutionStatement(entry),
-      ),
-    };
-  }
-  if (statement.kind === "return") {
-    return {
-      kind: "return",
-      value: statement.value ? normalizeValueExpression(statement.value) : null,
-    };
-  }
-  if (statement.kind === "label") {
-    return {
-      kind: "label",
-      label: statement.label,
-      body: statement.body.map((entry) => normalizeResolutionStatement(entry)),
-    };
-  }
-  if (statement.kind === "break") {
-    return {
-      kind: "break",
-      label: statement.label,
-    };
-  }
-  if (statement.kind === "set") {
-    return {
-      kind: "set",
-      target: normalizeCellTarget(statement.target),
-      value: normalizeValueExpression(statement.value),
-    };
-  }
-  if (statement.kind === "unset") {
-    return {
-      kind: "unset",
-      target: normalizeCellTarget(statement.target),
-    };
-  }
-  if (statement.kind === "observeGroup") {
-    return {
-      kind: "observeGroup",
-      hostParams: normalizePayloadValue(statement.hostParams),
-      targets: statement.targets.map((target) => normalizeCellTarget(target)),
-    };
-  }
-  return {
-    kind: "observe",
-    hostParams: normalizePayloadValue(statement.hostParams),
-    target: normalizeCellTarget(statement.target),
-    question:
-      statement.question !== undefined
-        ? normalizeSemanticString(statement.question)
-        : null,
-  };
-}
-
-function normalizeCellTarget(target: CellTarget): unknown {
-  const [root, ...accessors] = target;
-  return [
-    root,
-    ...accessors.map((accessor) => normalizeValueExpression(accessor)),
-  ];
-}
-
-export function normalizeValueExpression(expression: ValueExpression): unknown {
-  switch (expression.kind) {
-    case "literal":
-      return { kind: "literal", value: expression.value };
-    case "cell":
-      return { kind: "cell", name: expression.name };
-    case "satisfies":
-      return {
-        kind: "satisfies",
-        receiver: normalizeValueExpression(expression.receiver),
-        spec: normalizePayloadValue(expression.spec),
-      };
-    case "isUnset":
-      return { kind: "isUnset", cell: expression.cell };
-    case "channel":
-      return {
-        kind: "channel",
-        namespace: expression.namespace,
-        key: expression.key,
-      };
-    case "channelIsUnset":
-      return {
-        kind: "channelIsUnset",
-        namespace: expression.namespace,
-        key: expression.key,
-      };
-    case "deflectionEscaped":
-      return {
-        kind: "deflectionEscaped",
-        target: { ...expression.target },
-      };
-    case "dialogCursor":
-      return { kind: "dialogCursor" };
-    case "dialogTurnsSince":
-      return {
-        kind: "dialogTurnsSince",
-        metric: expression.metric,
-        receiver: normalizeValueExpression(expression.receiver),
-        baseline: normalizeValueExpression(expression.baseline),
-      };
-    case "scope":
-      return {
-        kind: "scope",
-        name: expression.name,
-        count: expression.count ?? null,
-      };
-    case "enterCount":
-      return { kind: "enterCount" };
-    case "interruptionId":
-    case "interruptionReason":
-      return { kind: expression.kind };
-    case "pendingState":
-      return { kind: "pendingState" };
-    case "arcRef":
-      return { kind: "arcRef", identifier: expression.identifier };
-    case "nodeState":
-      return { kind: "nodeState", node: expression.identifier };
-    case "arrayElementRead":
-      return normalizeArrayElementRead(expression);
-    case "arrayLength":
-      return {
-        kind: "arrayLength",
-        array: normalizeArrayReference(expression.array),
-      };
-    case "field":
-      return normalizeArrayReference(expression);
-    case "span":
-      return { kind: "span", owner: expression.owner, key: expression.key };
-    case "arrayLiteral":
-      return {
-        kind: "arrayLiteral",
-        elements: expression.elements.map((element) =>
-          normalizeValueExpression(element),
-        ),
-      };
-    case "structLiteral":
-      return {
-        kind: "structLiteral",
-        fields: Object.entries(expression.fields).map(([name, field]) => [
-          name,
-          normalizeValueExpression(field),
-        ]),
-      };
-    case "judge":
-      return {
-        kind: "judge",
-        question: normalizeSemanticString(expression.question),
-      };
-    case "host-call":
-      return {
-        kind: "host-call",
-        module: expression.module,
-        target: [...expression.target],
-        operation: expression.operation,
-        arguments: expression.arguments.map((arg) =>
-          normalizeHostCallArgument(arg),
-        ),
-      };
-    case "regexTest":
-      return {
-        kind: "regexTest",
-        pattern: expression.pattern,
-        flags: expression.flags,
-        target: normalizeValueExpression(expression.target),
-      };
-    case "comparison":
-      return {
-        kind: "comparison",
-        op: expression.op,
-        left: normalizeValueExpression(expression.left),
-        right: normalizeValueExpression(expression.right),
-      };
-    case "arithmetic":
-      return {
-        kind: "arithmetic",
-        op: expression.op,
-        left: normalizeValueExpression(expression.left),
-        right: normalizeValueExpression(expression.right),
-      };
-    case "logical":
-      return {
-        kind: "logical",
-        op: expression.op,
-        left: normalizeValueExpression(expression.left),
-        right: normalizeValueExpression(expression.right),
-      };
-    case "conditional":
-      return {
-        kind: "conditional",
-        test: normalizeValueExpression(expression.test),
-        consequent: normalizeValueExpression(expression.consequent),
-        alternate: normalizeValueExpression(expression.alternate),
-      };
-    case "unary":
-      return {
-        kind: "unary",
-        op: expression.op,
-        argument: normalizeValueExpression(expression.argument),
-      };
-    case "numericUnary":
-      return {
-        kind: "numericUnary",
-        op: expression.op,
-        argument: normalizeValueExpression(expression.argument),
-      };
-    case "numIsFinite":
-      return {
-        kind: "numIsFinite",
-        argument: normalizeValueExpression(expression.argument),
-      };
-    case "template-string":
-      return {
-        kind: "template-string",
-        parts: expression.parts.map((part) => {
-          if (part.kind === "text") return { kind: "text", value: part.value };
-          return {
-            kind: "expression",
-            expression: normalizeValueExpression(part.expression),
-          };
-        }),
-      };
-    case "fmt":
-      return {
-        kind: "fmt",
-        value: normalizeValueExpression(expression.value),
-        config: normalizeFmtConfig(expression.config),
-      };
-    case "artifact":
-      return {
-        kind: "artifact",
-        path: normalizeValueExpression(expression.path),
-      };
-  }
-}
-
-export function normalizeHostCallArgument(arg: HostCallArgument): unknown {
-  if (arg.kind === "semantic") {
-    return { kind: "semantic", value: normalizeSemanticString(arg.value) };
-  }
-  if (arg.kind === "value") {
-    return { kind: "value", value: normalizeValueExpression(arg.value) };
-  }
-  if (arg.kind === "array") {
-    return {
-      kind: "array",
-      elements: arg.elements.map((entry) => normalizeHostCallArgument(entry)),
-    };
-  }
-  return {
-    kind: "object",
-    value: Object.fromEntries(
-      Object.entries(arg.value).map(([key, value]) => [
-        key,
-        normalizeHostCallArgument(value),
-      ]),
-    ),
-  };
-}
-
-export function normalizeSemanticString(semantic: SemanticString): unknown {
-  if (semantic.kind === "literal") {
-    return { kind: "literal", value: semantic.value };
-  }
-
-  return semantic.parts.map((part) => {
-    if (part.kind === "text") return { kind: "text", value: part.value };
-    if (part.kind === "ref") return { kind: "ref", name: part.name };
-    if (part.kind === "hostVar") {
-      return { kind: "hostVar", module: part.module, path: [...part.path] };
-    }
-    return {
-      kind: "expression",
-      expression: normalizeValueExpression(part.expression),
-    };
-  });
 }

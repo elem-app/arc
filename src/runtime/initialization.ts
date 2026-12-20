@@ -236,6 +236,9 @@ function walkStatements(
         walkStatements(statement.consequent, context);
         walkStatements(statement.alternate ?? [], context);
         break;
+      case "batch":
+        walkStatements(statement.members, context);
+        break;
       case "label":
       case "invoke":
         walkStatements(statement.body, context);

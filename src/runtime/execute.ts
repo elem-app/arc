@@ -24,6 +24,7 @@ import type {
 } from "../types/ir.js";
 import { mapResultsCell, mapResultsLabel } from "../types/ir.js";
 import {
+  batchSegKey,
   catchSegKey,
   hookSegKey,
   invokeSegKey,
@@ -122,7 +123,6 @@ import {
 import {
   actionPreSnapshot,
   briefSiteQualifiers,
-  canBatchInstruction,
   cellValuesEqual,
   clearActionState,
   clearEnteredByForAction,
@@ -141,8 +141,6 @@ import {
   getActionState,
   getMapArena,
   hasPendingTransitionLatch,
-  instructionBatchSignature,
-  isInstructionBatchActive,
   latchEnteredTransition,
   latchExitedTransition,
   makeHostCallId,
@@ -842,7 +840,10 @@ function runTraversal(
 
     const ownerFirstResume =
       seg !== undefined &&
-      (isHookSeg(seg) || seg.kind === "invoke" || seg.kind === "mapMember");
+      (isHookSeg(seg) ||
+        seg.kind === "batch" ||
+        seg.kind === "invoke" ||
+        seg.kind === "mapMember");
     if (ownerFirstResume) {
       // Resume the recorded hook, invoke, or `$map` member owner-first by
       // reconstructing the resume path AT the owner action. The normal walk
@@ -896,10 +897,6 @@ function runTraversal(
         phase: "catch",
       };
       continue;
-    }
-
-    if (isInstructionBatchActive(accum, traversal)) {
-      return blockTraversal(accum, traversal);
     }
 
     traversal.control = {
@@ -1173,11 +1170,10 @@ function stepActionLeaf(
     const gated = maybeBlockForTransition(accum, traversal);
     if (gated) return gated;
   }
-  if (
-    isInstructionBatchActive(accum, traversal) &&
-    statement.kind !== "instruction"
-  ) {
-    return blockTraversal(accum, traversal);
+  if (statement.kind === "batch") {
+    const step = stepBatch(traversal, node, statement, accum);
+    restoreBodySegAfterWideAction(accum);
+    return step;
   }
 
   const narrow = stepNarrowLeaf<void>(
@@ -1222,6 +1218,60 @@ function stepActionLeaf(
   }
 
   throw new Error("Unsupported action leaf statement");
+}
+
+/** Visit every open member before suspending or diffing the enclosing graph. */
+function stepBatch(
+  traversal: Traversal,
+  node: Node,
+  statement: Extract<ActionStatement, { kind: "batch" }>,
+  accum: Accumulator,
+): LeafStep<void> {
+  if (
+    statement.members.every((member) => isResolvedActionLeaf(traversal, member))
+  ) {
+    clearActionState(traversal, statement.id);
+    return { status: "advance" };
+  }
+  const tape = pinTapeFor(traversal, batchSegKey(statement.id));
+  const bracket = getActionState(traversal, statement);
+  const preSnapshot = bracket
+    ? bracket.preSnapshot
+    : captureReadSet(traversal, node, accum);
+  let pending = false;
+  let deflect = false;
+  for (const member of statement.members) {
+    const state = getActionState(traversal, member);
+    if (state?.status === "resolved") continue;
+    // Share report evidence and outputs, but suspend each member locally.
+    const local: Accumulator = { ...accum, blocked: false, batchMember: {} };
+    beginPinForElement(local, tape, member.id);
+    const step =
+      member.kind === "instruction"
+        ? withHostParams(node, local, member.hostParams, () =>
+            runInstructionAction(traversal, node, member, local),
+          )
+        : stepNarrowLeaf<void>(
+            member,
+            traversal,
+            node,
+            local,
+            nodeNarrowScope(traversal),
+          )!;
+    accum.briefActive ??= local.briefActive;
+    pending ||= step.status === "blocked";
+    deflect ||= !!local.batchMember?.deflect;
+  }
+  if (pending) {
+    markPendingActionState(traversal, statement.id, "batch", { preSnapshot });
+    accum.activeSeg = { kind: "batch", owner: statement.id };
+    return deflect
+      ? requestDeflection(accum, traversal)
+      : blockTraversal(accum, traversal);
+  }
+  clearActionState(traversal, statement.id);
+  dropPinTape(traversal, batchSegKey(statement.id));
+  return readSetRewalkStep(preSnapshot, traversal, node, accum);
 }
 
 function stepStandaloneHostCall(
@@ -1746,6 +1796,10 @@ function clearBodySubtreeState(
           hookSegKey(entry.id, "resolveWhen"),
         );
       }
+      if (entry.kind === "batch") {
+        dropPinTape(traversal, batchSegKey(entry.id));
+        visit(entry.members);
+      }
       if (entry.kind === "invoke") {
         dropPinTape(traversal, invokeSegKey(entry.id));
         visit(entry.body);
@@ -1832,13 +1886,6 @@ function stepInvoke(
     clearInvokeSubtreeState(traversal, statement);
     return outcome;
   }
-  if (isInstructionBatchActive(accum, traversal)) {
-    // In-body pending instructions hold the invocation open at its end; the
-    // next report seeks the body and settles them.
-    accum.activeSeg = { kind: "invoke", owner: statement.id };
-    return blockTraversal(accum, traversal);
-  }
-
   // Completed: the invocation is over. Its slot and tape clear (a fresh walk
   // re-runs it from nothing), the completion pins on the enclosing SEG's tape,
   // and a net-changed bracketed set follows the node's write-diff behavior.
@@ -1988,15 +2035,6 @@ function runMapMember(
     accum.mapMember = previousMember;
   }
   if (outcome.status !== "done") return outcome;
-  if (isInstructionBatchActive(accum, traversal)) {
-    // A callback walk may reach its end after emitting a compatible instruction
-    // batch, but emission does not resolve those actions. Keep this member's
-    // arena row, action state, and tape live until the batch is acknowledged;
-    // only then may the driver terminalize it and advance to the next member.
-    accum.activeSeg = { kind: "mapMember", owner: statement.id, index };
-    return blockTraversal(accum, traversal);
-  }
-
   const staged = arena.staged;
   if (statement.results !== undefined) {
     if (staged?.set) {
@@ -2121,13 +2159,6 @@ function runInstructionAction(
   statement: InstructionAction,
   accum: Accumulator,
 ): LeafStep<void> {
-  if (
-    isInstructionBatchActive(accum, traversal) &&
-    !canBatchInstruction(accum, node, statement)
-  ) {
-    return blockTraversal(accum, traversal);
-  }
-
   const actionState = getActionState(traversal, statement);
   const instructionId = makeInstructionId(
     accum.entry.arc,
@@ -2196,7 +2227,9 @@ function emitPendingInstruction(
   // the postcheck collection runs `resolveWhen` / `deflectWhen` (which may
   // apply `set` side-effects), and persist it so a hook mutation that lands
   // across briefs is still caught when the instruction finally resolves.
-  const preSnapshot = captureReadSet(traversal, node, accum);
+  const preSnapshot = accum.batchMember
+    ? undefined
+    : captureReadSet(traversal, node, accum);
   let postcheck: InstructionPostcheck | undefined;
   if (accum.phase === "plan") {
     // Collect the postcheck under the hook SEG so a hook block records the hook
@@ -2359,7 +2392,9 @@ function stepReportedInstruction(
     // Diff the persisted pre-snapshot against now; an unchanged read-set
     // advances, while a changed one follows the node's write-diff behavior.
     markActionResolved(traversal, statement);
-    return readSetRewalkStep(preSnapshot, traversal, node, accum);
+    return accum.batchMember
+      ? { status: "advance" }
+      : readSetRewalkStep(preSnapshot, traversal, node, accum);
   }
 
   // Finished-false loop lap: start a fresh lap with no banked evidence.
@@ -3006,12 +3041,7 @@ function emitInstruction(
   postcheck?: InstructionPostcheck,
 ): void {
   noteBriefYield(accum, traversal);
-  accum.instructionBatchNode ??= traversalToNodeRef(traversal);
-  accum.instructionBatchSignature ??= instructionBatchSignature(
-    node,
-    statement,
-  );
-  accum.instructionBatchResumeSeg ??= instructionHookSeg(statement);
+  accum.activeSeg = instructionHookSeg(statement);
   accum.instructions.push({
     id: makeInstructionId(
       accum.entry.arc,

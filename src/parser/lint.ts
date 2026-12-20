@@ -234,6 +234,10 @@ function lintStatement(
 
   if (statement.kind === "break") return;
 
+  if (statement.kind === "batch") {
+    for (const member of statement.members) lintStatement(member, context);
+    return;
+  }
   if (statement.kind === "invoke") {
     // A nested invoke is the more specific finding, so it subsumes the
     // unguarded-reach warning on the same statement.
@@ -309,6 +313,9 @@ function lintBareCellBooleansInStatements(
         );
         lintBareCellBooleansInStatements(statement.consequent, lintIssues);
         lintBareCellBooleansInStatements(statement.alternate ?? [], lintIssues);
+        break;
+      case "batch":
+        lintBareCellBooleansInStatements(statement.members, lintIssues);
         break;
       case "label":
       case "invoke":
@@ -824,6 +831,9 @@ function collectReadsAndWrites(
         collectReadsAndWrites(statement.consequent, onRead, onWrite);
         collectReadsAndWrites(statement.alternate ?? [], onRead, onWrite);
         break;
+      case "batch":
+        collectReadsAndWrites(statement.members, onRead, onWrite);
+        break;
       case "label":
       case "invoke":
         collectReadsAndWrites(statement.body, onRead, onWrite);
@@ -1244,6 +1254,24 @@ function walkReadBeforeSet(
           }
         }
         break;
+      case "batch": {
+        // Siblings share the incoming assignments. All members finish before
+        // the next statement, so their definite writes accumulate there.
+        const incoming = new Set(assigned);
+        for (const member of statement.members) {
+          const after = new Set(incoming);
+          walkReadBeforeSet(
+            [member],
+            after,
+            qualifying,
+            childrenById,
+            reported,
+            lintIssues,
+          );
+          for (const name of after) assigned.add(name);
+        }
+        break;
+      }
       case "invoke":
         // An invoke body shares the enclosing scope, so it is walked inline.
         walkReadBeforeSet(

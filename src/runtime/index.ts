@@ -759,6 +759,29 @@ function assertPersistedActionState(
   referenceBindings: ReferenceBindings,
 ): void {
   const action = findStatefulAction(node.statements, id as ElementId);
+  if (state.kind === "batch") {
+    if (
+      action?.kind !== "batch" ||
+      action.id !== id ||
+      state.status !== "pending"
+    )
+      throw invalidPersistedState("invalid batch owner");
+    return;
+  }
+
+  if (action?.kind === "batch") {
+    const member = action.members.find((item) => item.id === id);
+    if (!member || member.kind !== state.kind)
+      throw invalidPersistedState("invalid batch member");
+    if (state.status === "resolved") return;
+    if (
+      state.kind !== "instruction" ||
+      state.status !== "pending" ||
+      traversal.frame.actionStates[action.id]?.kind !== "batch"
+    )
+      throw invalidPersistedState("invalid pending batch member");
+    return;
+  }
 
   if (state.kind === "host-call") {
     const hostCall =
@@ -1162,13 +1185,22 @@ function findLexicalCellSpec(
   return undefined;
 }
 
+/** A batch owns both its pending slot and the slots under its member id prefix. */
 function findStatefulAction(
   statements: readonly Statement[],
   id: ElementId,
 ):
-  | Extract<ActionStatement, { kind: "enter-node" | "enter-loop" | "map" }>
+  | Extract<
+      ActionStatement,
+      { kind: "enter-node" | "enter-loop" | "map" | "batch" }
+    >
   | undefined {
   for (const statement of statements) {
+    if (
+      statement.kind === "batch" &&
+      (statement.id === id || id.startsWith(`${statement.id}/`))
+    )
+      return statement;
     if (
       statement.id === id &&
       (statement.kind === "enter-node" ||
