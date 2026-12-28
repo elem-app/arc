@@ -1024,17 +1024,21 @@ export type DocumentRewalkPlan = {
 
 /**
  * Products of one reference-resolving analysis walk over a document:
- * validation issues, lint issues, and the static re-walk plan. None is stored
- * on or mutates the input `Document`.
+ * validation issues, lint issues, the need for post-binding validation and
+ * the static re-walk plan. None is stored on or mutates the input `Document`.
  */
 export type DocumentAnalysis = {
   issues: ValidationIssue[];
   lintIssues: LintIssue[];
   rewalkPlan: DocumentRewalkPlan;
+  /** True when validation must run again after cross-document references bind. */
+  requiresPostBindingValidation: boolean;
 };
 
 /** Optional external authorities supplied to document analysis. */
 export type DocumentAnalysisOptions = {
   /** Presence makes host-module analysis definitive, including for an empty map. */
   hostModules?: ReadonlyMap<string, HostModuleSpec>;
+  /** Resolve an imported root reference when analyzing a bound document. */
+  resolveImportedArc?: (site: ArcReferenceExpression) => Node | undefined;
 };

@@ -1,9 +1,9 @@
 import {
   acceptsHostArgumentCount,
-  hostParameterValueSpec,
-} from "../spec/host-parameters.js";
+  instantiateHostOperationReturnSpec,
+  resolveHostOperation,
+} from "../spec/host-operations.js";
 import {
-  admitHostArgument,
   admitValue,
   arithmeticRule,
   artifactPathRule,
@@ -13,7 +13,6 @@ import {
   interpolationRule,
   numIsFiniteRule,
   producerGuaranteesArtifact,
-  resolveHostOperation,
   resolveProducer,
   resolveReferenceSpec,
   stringOperandRule,
@@ -107,6 +106,7 @@ import {
   assertAssignableChannelValue,
   isDialogCursorValue,
 } from "./channel-values.js";
+import { admitBoundHostArgument, boundArcRefArgument } from "./host-modules.js";
 import {
   beginPinForElement,
   beginValuePin,
@@ -932,11 +932,12 @@ function renderTypedHostArguments(
       node,
       accum,
     );
-    const admission = admitHostArgument(
-      argument,
+    const admission = admitBoundHostArgument(
+      action,
+      operation,
+      accum.referenceBindings,
+      index,
       rendered,
-      hostParameterValueSpec(operation.parameters[index]!),
-      `$[${index}]`,
     );
     if (!admission.admitted) {
       throw runtimeError(
@@ -1894,9 +1895,16 @@ function runtimeProducerContext(
           resultSpec: accum.mapMember.resultSpec,
         }
       : undefined,
-    resolveHostOperation: (call) => {
-      const resolution = resolveHostOperation(accum.entry.hostModules, call);
-      return resolution.kind === "resolved" ? resolution.operation : undefined;
+    hostCallReturnSpec: (call) => {
+      const spec = instantiateHostOperationReturnSpec(
+        accum.entry.hostModules,
+        call,
+        (index) =>
+          boundArcRefArgument(call, accum.referenceBindings, index).node,
+      );
+      if (spec === "uninstantiable")
+        throw new Error("Uninstantiable registered host return spec");
+      return spec;
     },
   };
 }

@@ -1,7 +1,6 @@
 import type * as acorn from "acorn";
 
 import { validateFmtConfig } from "../spec/fmt.js";
-import { isHostStructFieldName } from "../spec/host-parameters.js";
 import { isStructFieldName } from "../spec/struct.js";
 import {
   getChannelSpec,
@@ -1456,12 +1455,12 @@ export function parseHostCallArgument(
               typeof property.key.value === "string"
             ? property.key.value
             : undefined;
-      if (!key) {
+      if (key === undefined) {
         throw new Error("Host call objects require identifier or string keys");
       }
-      if (!isHostStructFieldName(key)) {
+      if (!isStructFieldName(key)) {
         throw new Error(
-          "Host call object keys cannot begin with $ or be __proto__, prototype, or constructor",
+          "Host call object keys must be nonempty, cannot begin with $, and cannot be __proto__, prototype, constructor, or isUnset",
         );
       }
       if (Object.hasOwn(value, key)) {

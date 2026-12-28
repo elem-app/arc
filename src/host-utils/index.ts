@@ -1,6 +1,7 @@
 export {
   acceptsHostArgumentCount,
+  hostCallReturnSpec,
   hostOperationArity,
-  hostParameterValueSpec,
-} from "../spec/host-parameters.js";
+  hostValueSpec,
+} from "../spec/host-operations.js";
 export { hmd } from "./host-module-declaration.js";

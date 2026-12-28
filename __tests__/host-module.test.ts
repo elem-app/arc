@@ -292,6 +292,9 @@ describe("host module declarations", () => {
   it("arc host utils exposes the hmd declaration surface", () => {
     expect(Object.keys(hmd)).toEqual([
       "define",
+      "ArcRef",
+      "ArgsOf",
+      "ReturnsOf",
       "Bool",
       "Str",
       "Enum",

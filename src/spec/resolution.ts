@@ -19,10 +19,7 @@ import {
   type ArrayElementSpec,
   type CellSpec,
   type ChannelSpec,
-  type HostModuleSpec,
-  type HostNamespaceSpec,
-  type HostOperationSpec,
-  type HostParameterValueSpec,
+  type HostValueSpec,
   type StructSpec,
   type UnionSpec,
 } from "../types/spec.js";
@@ -46,44 +43,7 @@ import {
 } from "../types/value.js";
 import { arrayMemberProducers } from "./array-operands.js";
 import { checkFmtEvidence, fmtValue } from "./fmt.js";
-import { hostParameterValueSpec } from "./host-parameters.js";
-
-type HostActionPath = {
-  module: string;
-  target: readonly string[];
-  operation: string;
-};
-
-export type HostOperationResolution =
-  | { kind: "resolved"; operation: HostOperationSpec }
-  | {
-      kind: "unresolved";
-      reason: "module" | "member" | "namespace";
-      segment?: string;
-    };
-
-/** Resolves one host action through an immutable injected module tree. */
-export function resolveHostOperation(
-  modules: ReadonlyMap<string, HostModuleSpec>,
-  action: HostActionPath,
-): HostOperationResolution {
-  let current: HostNamespaceSpec | HostOperationSpec | undefined = modules.get(
-    action.module,
-  );
-  if (!current) return { kind: "unresolved", reason: "module" };
-  for (const segment of [...action.target, action.operation]) {
-    if (current.kind !== "namespace") {
-      return { kind: "unresolved", reason: "namespace", segment };
-    }
-    current = current.members[segment];
-    if (!current) {
-      return { kind: "unresolved", reason: "member", segment };
-    }
-  }
-  return current.kind === "operation"
-    ? { kind: "resolved", operation: current }
-    : { kind: "unresolved", reason: "namespace" };
-}
+import { hostValueSpec } from "./host-operations.js";
 
 /** Concrete value violation under a selected spec guarantee. */
 export type AdmissionViolation = {
@@ -483,7 +443,10 @@ export type ProducerContext = {
     receiverSpec?: ArrayElementSpec;
     resultSpec?: ArrayElementSpec;
   };
-  resolveHostOperation?: (call: HostCall) => HostOperationSpec | undefined;
+  /** An absent callback is equivalent to "uninstantiable". */
+  hostCallReturnSpec?: (
+    call: HostCall,
+  ) => ChannelSpec | "void" | "uninstantiable";
 };
 
 /**
@@ -646,11 +609,10 @@ export function resolveProducer(
             ),
           };
     case "host-call": {
-      const operation = context.resolveHostOperation?.(expression);
-      if (!operation) return { kind: "dynamic" };
-      return operation.returns
-        ? { kind: "fact", fact: { kind: "site", spec: operation.returns } }
-        : { kind: "unusable" };
+      const spec = context.hostCallReturnSpec?.(expression) ?? "uninstantiable";
+      if (spec === "uninstantiable") return { kind: "dynamic" };
+      if (spec === "void") return { kind: "unusable" };
+      return { kind: "fact", fact: { kind: "site", spec } };
     }
   }
 }
@@ -680,7 +642,7 @@ export function resolveHostCallArgument(
 /** Applies one-time coherence to one authored host argument. */
 export function judgeHostArgument(
   argument: HostCallArgument,
-  destination: HostParameterValueSpec,
+  destination: HostValueSpec,
   context: ProducerContext,
 ): CoherenceJudgment {
   if (argument.kind === "object") {
@@ -699,7 +661,7 @@ export function judgeHostArgument(
       Object.entries(argument.value).map(([name, value]) =>
         judgeHostArgument(
           value,
-          hostParameterValueSpec(destination.fields[name]!),
+          hostValueSpec(destination.fields[name]!),
           context,
         ),
       ),
@@ -737,19 +699,38 @@ export function judgeHostArgument(
   if (destination.type === "semanticText") {
     return stringOperandRule.checkProducer(argument.value, context);
   }
-  if (destination.type === "struct") {
-    return judgeHostStructValue(
-      resolveProducer(argument.value, context),
-      destination,
+  return judgeHostValue(resolveProducer(argument.value, context), destination);
+}
+
+function judgeHostValue(
+  evidence: ProducerEvidence,
+  destination: HostValueSpec,
+): CoherenceJudgment {
+  if (destination.type === "struct")
+    return judgeHostStructValue(evidence, destination);
+  if (destination.type === "array" && destination.element.type === "struct") {
+    const element = destination.element;
+    if (evidence.kind === "dynamic") return UNKNOWN;
+    if (evidence.kind === "alternatives" || evidence.kind === "concatenation") {
+      const sources =
+        evidence.kind === "alternatives"
+          ? evidence.alternatives
+          : [evidence.left, evidence.right];
+      return reduceAlternativeJudgments(
+        sources.map((source) => judgeHostValue(source, destination)),
+      );
+    }
+    if (!producerGuaranteesArray(evidence)) return INCOMPATIBLE;
+    return reduceAlternativeJudgments(
+      arrayMemberProducers(evidence).map((row) =>
+        judgeHostStructValue(row, element),
+      ),
     );
   }
   const channelSpec = hostParameterChannelSpec(destination);
   return channelSpec
-    ? judgeProducerLanding(
-        resolveProducer(argument.value, context),
-        channelSpec,
-      )
-    : { kind: "incompatible" };
+    ? judgeProducerLanding(evidence, channelSpec)
+    : INCOMPATIBLE;
 }
 
 /**
@@ -760,7 +741,7 @@ export function judgeHostArgument(
  */
 function judgeHostStructValue(
   evidence: ProducerEvidence,
-  destination: Extract<HostParameterValueSpec, { type: "struct" }>,
+  destination: Extract<HostValueSpec, { type: "struct" }>,
 ): CoherenceJudgment {
   if (evidence.kind === "dynamic") return { kind: "unknown" };
   if (evidence.kind === "alternatives") {
@@ -797,14 +778,8 @@ function judgeHostStructValue(
   }
   return reduceAlternativeJudgments(
     Object.entries(fields).map(([name, field]) => {
-      const fieldSpec = hostParameterValueSpec(destination.fields[name]!);
-      if (fieldSpec.type === "struct") {
-        return judgeHostStructValue(field, fieldSpec);
-      }
-      const channelSpec = hostParameterChannelSpec(fieldSpec);
-      return channelSpec
-        ? judgeProducerLanding(field, channelSpec)
-        : { kind: "incompatible" };
+      const fieldSpec = hostValueSpec(destination.fields[name]!);
+      return judgeHostValue(field, fieldSpec);
     }),
   );
 }
@@ -816,12 +791,9 @@ function judgeHostStructValue(
  */
 function admitHostStructValue(
   rendered: unknown,
-  destination: Extract<HostParameterValueSpec, { type: "struct" }>,
+  destination: Extract<HostValueSpec, { type: "struct" }>,
   path: string,
 ): HostArgumentAdmission {
-  const shapeIssue = firstInvalidPayloadValue(rendered, path);
-  if (shapeIssue)
-    return hostArgumentViolation(shapeIssue.detail, shapeIssue.path);
   if (!isPlainRecord(rendered)) {
     return hostArgumentViolation(
       "A Struct host argument must be a plain object",
@@ -845,26 +817,9 @@ function admitHostStructValue(
         fieldPath,
       );
     }
-    const fieldSpec = hostParameterValueSpec(field);
-    if (fieldSpec.type === "struct") {
-      const nested = admitHostStructValue(rendered[name], fieldSpec, fieldPath);
-      if (!nested.admitted) return nested;
-      continue;
-    }
-    const channelSpec = hostParameterChannelSpec(fieldSpec);
-    if (!channelSpec) {
-      return hostArgumentViolation(
-        "Host argument type is incompatible",
-        fieldPath,
-      );
-    }
-    const admission = admitValue(channelSpec, rendered[name], fieldPath);
-    if (!admission.admitted) {
-      return hostArgumentViolation(
-        admission.violation.detail,
-        admission.violation.path,
-      );
-    }
+    const fieldSpec = hostValueSpec(field);
+    const nested = admitHostValue(rendered[name], fieldSpec, fieldPath);
+    if (!nested.admitted) return nested;
   }
   return { admitted: true };
 }
@@ -884,7 +839,7 @@ export type HostArgumentAdmission =
 export function admitHostArgument(
   argument: HostCallArgument,
   rendered: PayloadValue,
-  destination: HostParameterValueSpec,
+  destination: HostValueSpec,
   path = "$",
 ): HostArgumentAdmission {
   if (rendered === undefined) {
@@ -939,7 +894,7 @@ export function admitHostArgument(
       const admission = admitHostArgument(
         child,
         rendered[name],
-        hostParameterValueSpec(destination.fields[name]!),
+        hostValueSpec(destination.fields[name]!),
         fieldPath,
       );
       if (!admission.admitted) return admission;
@@ -996,6 +951,35 @@ export function admitHostArgument(
           "SemanticText requires an authored semantic argument or string value",
           path,
         );
+  }
+  if (
+    destination.type === "struct" ||
+    (destination.type === "array" && destination.element.type === "struct")
+  ) {
+    // Validate the entire carrier before reading any field or array element.
+    const issue = firstInvalidPayloadValue(rendered, path);
+    if (issue) return hostArgumentViolation(issue.detail, issue.path);
+  }
+  return admitHostValue(rendered, destination, path);
+}
+
+function admitHostValue(
+  rendered: unknown,
+  destination: HostValueSpec,
+  path: string,
+): HostArgumentAdmission {
+  if (destination.type === "array" && destination.element.type === "struct") {
+    if (!Array.isArray(rendered))
+      return hostArgumentViolation("Expected an array of structs", path);
+    for (const [index, row] of rendered.entries()) {
+      const admission = admitHostStructValue(
+        row,
+        destination.element,
+        `${path}[${index}]`,
+      );
+      if (!admission.admitted) return admission;
+    }
+    return { admitted: true };
   }
   if (destination.type === "struct") {
     return admitHostStructValue(rendered, destination, path);
@@ -2328,7 +2312,7 @@ function resolvedFact(fact: SourceFact): ProducerEvidence {
 }
 
 function hostParameterChannelSpec(
-  spec: HostParameterValueSpec,
+  spec: HostValueSpec,
 ): ChannelSpec | undefined {
   switch (spec.type) {
     case "boolean":

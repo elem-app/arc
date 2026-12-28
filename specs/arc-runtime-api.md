@@ -55,11 +55,11 @@ Expected document and registry incoherence is reported through `RuntimeRegistrat
 
 **`add(source, document)`** — validate and collect one document. `source` is the filename stem (e.g. `"heavy-metal"`). The runtime keeps a private copy, so the caller's object is not mutated and later caller mutation does not change runtime behavior. Hand-built IR may omit element IDs.
 
-`add()` performs every document-local and host-module check: document grammar, semantic validity, channel uses and local entry bindings, every imported host module and action path, exact operation arity, compatible parameter operands, and satisfaction of each consumer's result demand. An action consumer creates no result demand. It does not require imported Arc documents to have been added yet.
+`add()` checks document grammar, semantic validity, channel uses, local entry bindings and host module imports. For each host call, it checks the operation path, argument count and supplied arguments against the declaration. A standalone host action such as `Store.$lookup(name)` discards the return value. In `item.$set(Store.lookup(name))`, Arc also checks the operation’s return spec against the destination cell’s spec. Arc documents can be registered in any order. All Arc imports must resolve for `init()` to succeed.
 
 `add()` is atomic. A failed call, including a duplicate source or Arc ref, collects nothing. A document that fails grammar or semantic validation is not checked against host modules, so fixing it may reveal further issues.
 
-**`init()`** — resolve imports, bind references, and validate imported node-entry bindings across the complete prospective registry. It reports all independently checkable issues in canonical source/position/binding order through one `RuntimeRegistrationError`, without cascading errors from unresolved imports.
+**`init()`** — resolve imports, bind references, validate imported node-entry bindings and finish checking host calls that depend on imported root signatures. A single `RuntimeRegistrationError` lists registry issues in canonical source, position and binding order, followed by deferred document issues in source and position order. Unresolved imports do not produce cascading errors.
 
 Initialization commits atomically. A failed `init()` leaves the runtime collecting and retryable, so the caller may add a missing document and call `init()` again. A successful call commits the resolved registry, enables execution, and rejects later `add()` calls. Calling `init()` again on an initialized runtime returns that runtime unchanged.
 

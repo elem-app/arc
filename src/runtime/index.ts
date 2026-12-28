@@ -1,14 +1,9 @@
 import { analyzeDocument, stampElementIds } from "../parser/index.js";
 import {
   acceptsHostArgumentCount,
-  hostParameterValueSpec,
-} from "../spec/host-parameters.js";
-import {
-  admitHostArgument,
-  admitValue,
   resolveHostOperation,
-  resolveReferenceSpec,
-} from "../spec/resolution.js";
+} from "../spec/host-operations.js";
+import { admitValue, resolveReferenceSpec } from "../spec/resolution.js";
 import type {
   ActionBrief,
   ActionReport,
@@ -70,7 +65,10 @@ import {
   type BuiltActionOutput,
 } from "./briefs.js";
 import { assertAssignableChannelValue } from "./channel-values.js";
-import { cloneHostModuleRegistry } from "./host-modules.js";
+import {
+  admitBoundHostArgument,
+  cloneHostModuleRegistry,
+} from "./host-modules.js";
 import { initializeRegistry } from "./initialization.js";
 import {
   canonicalizeNegativeZeroInPlace,
@@ -187,6 +185,7 @@ function registryIssueSortKey(issue: RuntimeRegistryIssue): string {
 
 export class Runtime {
   readonly #hostModules: ReadonlyMap<string, HostModuleSpec>;
+  readonly #sourcesRequiringPostBindingValidation = new Set<string>();
   readonly #documents = new Map<string, Document>();
   readonly #entries = new Map<ArcRef, RegistryEntry>();
   readonly #actionBriefState = new WeakMap<ActionBrief, ActionBriefState>();
@@ -258,6 +257,8 @@ export class Runtime {
       });
     }
 
+    if (analysis.requiresPostBindingValidation)
+      this.#sourcesRequiringPostBindingValidation.add(source);
     this.#documents.set(source, registeredDocument);
     for (const entry of registrations) {
       this.#entries.set(entry.arc, entry);
@@ -269,7 +270,26 @@ export class Runtime {
   init(): this {
     if (this.#initialized) return this;
     const initialization = initializeRegistry(this.#entries);
-    const issues = initialization.issues.sort(compareRegistryIssues);
+    const issues: RuntimeRegistrationIssue[] = initialization.issues.sort(
+      compareRegistryIssues,
+    );
+    // Use the prospective bindings for diagnostics only. The original read sets
+    // are the keys in the binding index built by initializeRegistry.
+    for (const source of [
+      ...this.#sourcesRequiringPostBindingValidation,
+    ].sort()) {
+      const analysis = analyzeDocument(this.#documents.get(source)!, {
+        hostModules: this.#hostModules,
+        resolveImportedArc: (site) =>
+          initialization.referenceBindings.references.get(site)?.node,
+      });
+      analysis.issues.sort(
+        (a, b) =>
+          (a.loc?.start.line ?? 0) - (b.loc?.start.line ?? 0) ||
+          (a.loc?.start.column ?? 0) - (b.loc?.start.column ?? 0),
+      );
+      issues.push(...documentRegistrationIssues(source, analysis.issues));
+    }
     if (issues.length > 0) {
       throw new RuntimeRegistrationError("init", issues);
     }
@@ -360,6 +380,7 @@ export class Runtime {
       state.snapshot.hostCalls,
       validation.accepted.hostCalls ?? {},
       this.#hostModules,
+      state.entries,
       new Set(state.snapshot.hostCalls.map((call) => call.id)),
     );
     if (typed.accepted) validation.accepted.hostCalls = typed.accepted;
@@ -479,6 +500,7 @@ export class Runtime {
           state.snapshot.hostCalls,
           validation.accepted.hostCalls ?? {},
           this.#hostModules,
+          state.entries,
           state.hostCallValueDemands,
         );
         if (typed.accepted) validation.accepted.hostCalls = typed.accepted;
@@ -796,6 +818,7 @@ function assertPersistedActionState(
       entryForTraversal(entries, traversal),
       hostCall,
       state,
+      referenceBindings,
     );
   }
 
@@ -854,6 +877,7 @@ function assertPersistedHostCallState(
   entry: RegistryEntry,
   action: HostCall,
   state: Extract<ActionState, { kind: "host-call" }>,
+  referenceBindings: ReferenceBindings,
 ): void {
   if (state.status === "resolved") {
     assertExactPersistedKeys(
@@ -907,11 +931,12 @@ function assertPersistedHostCallState(
       `pending host-call argument[${index}]`,
       argument,
     );
-    const admission = admitHostArgument(
-      action.arguments[index]!,
+    const admission = admitBoundHostArgument(
+      action,
+      resolution.operation,
+      referenceBindings,
+      index,
       argument,
-      hostParameterValueSpec(resolution.operation.parameters[index]!),
-      `$[${index}]`,
     );
     if (!admission.admitted) {
       throw invalidPersistedState(

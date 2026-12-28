@@ -40,40 +40,36 @@ export type DialogCursorSpec = { type: "dialogCursor" };
 
 /**
  * Immediate element guarantees supported by Arc arrays: scalar, union, artifact,
- * or struct. Every struct element is a complete record.
+ * or struct. Host declarations can supply additional record expressions in T.
  */
-export type ArrayElementSpec =
+export type ArrayElementSpec<T = never> =
   | ScalarSpec
   | UnionSpec
   | ArtifactSpec
-  | StructSpec;
+  | StructSpec<T>
+  | T;
 
-/** Authored array guarantee. */
-export type ArraySpec = {
+/** One array level, carrying the same record expressions into its elements. */
+export type ArraySpec<T = never> = {
   type: "array";
-  element: ArrayElementSpec;
+  element: ArrayElementSpec<T>;
 };
 
 /**
- * Guarantee declared by one field of a struct.
+ * A struct field admits array elements and one array level, including records described by T.
  */
-export type StructFieldSpec = ObservableCellSpec;
+export type StructFieldSpec<T = never> = ArrayElementSpec<T> | ArraySpec<T>;
 
 /**
- * Named-field record guarantee whose fields are recursively observable. A
+ * Named-field record with T propagated into all nested fields. A
  * value carries exactly the declared fields, each with a concrete value.
  */
-export type StructSpec = StructShape<StructFieldSpec>;
+export type StructSpec<T = never> = StructShape<StructFieldSpec<T>>;
 
 /**
  * Guarantee declared by a semantically observable cell.
  */
-export type ObservableCellSpec =
-  | ScalarSpec
-  | UnionSpec
-  | ArtifactSpec
-  | ArraySpec
-  | StructSpec;
+export type ObservableCellSpec = StructFieldSpec;
 
 /** Guarantee declared by a local-only cell. */
 export type LocalCellSpec = DialogCursorSpec;
@@ -81,38 +77,53 @@ export type LocalCellSpec = DialogCursorSpec;
 /** Read/write guarantee declared by an Arc cell. */
 export type CellSpec = ObservableCellSpec | LocalCellSpec;
 
-/** Read/write guarantee declared by an Arc channel. */
-export type ChannelSpec =
-  | ScalarSpec
-  | UnionSpec
-  | ArtifactSpec
+/** A concrete Arc channel by default. Host results supply additional struct expressions through T. */
+export type ChannelSpec<T = never> =
+  | StructFieldSpec<T>
   | DialogCursorSpec
-  | IndexSpec
-  | ArraySpec
-  | StructSpec;
+  | IndexSpec;
 
-/** Value guarantee accepted by a supplied host-operation argument. */
-export type HostParameterValueSpec =
+/** Required positional parameter accepting a direct Arc root reference. */
+export type ArcRefSpec = { type: "arcRef" };
+
+/** Complete argument record of the ArcRef at the zero-based parameter index. */
+export type ArgsOfSpec = { type: "argsOf"; parameter: number };
+
+/** Complete return record of the ArcRef at the zero-based parameter index. */
+export type ReturnsOfSpec = { type: "returnsOf"; parameter: number };
+
+/** A concrete host value by default. T admits record expressions in declarations. */
+export type HostValueSpec<T extends ArgsOfSpec | ReturnsOfSpec = never> =
+  | T
   | ScalarSpec
   | UnionSpec
   | ArtifactSpec
   | DialogCursorSpec
   | IndexSpec
-  | { type: "array"; element: HostParameterValueSpec }
-  | { type: "tuple"; elements: HostParameterValueSpec[] }
-  | StructShape<HostParameterSpec>
+  | { type: "array"; element: HostValueSpec<T> }
+  | { type: "tuple"; elements: HostValueSpec<T>[] }
+  | StructShape<HostFieldSpec<T>>
   | { type: "semanticText" };
 
-/** Required or omittable host parameter or named struct field. */
-export type HostParameterSpec =
-  | HostParameterValueSpec
-  | { type: "omittable"; spec: HostParameterValueSpec };
+/** A required or omittable value in a host struct field. */
+export type HostFieldSpec<T extends ArgsOfSpec | ReturnsOfSpec = never> =
+  | HostValueSpec<T>
+  | { type: "omittable"; spec: HostValueSpec<T> };
+
+/**
+ * A positional host operation parameter.
+ *
+ * Only a required parameter can accept an ArcRef.
+ * */
+export type HostParameterSpec<T extends ArgsOfSpec | ReturnsOfSpec = never> =
+  | ArcRefSpec
+  | HostFieldSpec<T>;
 
 /** Callable member selected by an authored host action. */
 export type HostOperationSpec = {
   kind: "operation";
-  parameters: HostParameterSpec[];
-  returns?: ChannelSpec;
+  parameters: HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>[];
+  returns?: ChannelSpec<ArgsOfSpec | ReturnsOfSpec>;
 };
 
 /** Nested namespace within a host module. */

@@ -1,4 +1,4 @@
-import { hmd } from "arc/host-utils";
+import { hmd, hostCallReturnSpec } from "arc/host-utils";
 import {
   analyzeDocument,
   parse,
@@ -11,6 +11,8 @@ import type * as Types from "arc/types";
 
 const document: Types.Document = parse('"arc"; function Main() {}');
 const analysis: DocumentAnalysis = analyzeDocument(document);
+const requiresPostBindingValidation: boolean =
+  analysis.requiresPostBindingValidation;
 const module: Types.HostModuleSpec = hmd.define({ value: () => hmd.Num() });
 const runtime = new Runtime({ hostModules: new Map([["values", module]]) })
   .add("consumer", document)
@@ -91,3 +93,94 @@ type UnionMembers = [
     >
   >,
 ];
+
+const dependent: Types.HostModuleSpec = hmd.define({
+  fork: (target = hmd.ArcRef(), requests = hmd.Array(hmd.ArgsOf(target))) =>
+    hmd.Array(hmd.ReturnsOf(target)),
+  nest: (a = hmd.ArcRef(), b = hmd.ArcRef()) =>
+    hmd.Struct({ input: hmd.ArgsOf(a), output: hmd.Array(hmd.ReturnsOf(b)) }),
+});
+type DeclaredResult = NonNullable<Types.HostOperationSpec["returns"]>;
+type Derived = Types.ArgsOfSpec | Types.ReturnsOfSpec;
+// Distribute over both markers so admitting either one at any depth fails the check.
+type MarkersAtDepth<T> = T extends unknown
+  ?
+      | T
+      | { type: "array"; element: T }
+      | { type: "struct"; fields: { nested: T } }
+      | { type: "struct"; fields: { nested: { type: "array"; element: T } } }
+  : never;
+type CheckHostTypes = [
+  Assert<
+    Equal<
+      Extract<MarkersAtDepth<Derived>, DeclaredResult>,
+      MarkersAtDepth<Derived>
+    >
+  >,
+  Assert<
+    Equal<
+      Extract<
+        MarkersAtDepth<Derived>,
+        | Types.ChannelSpec
+        | Types.CellSpec
+        | Types.NodeSignature["args"][string]
+        | Types.NodeSignature["returns"][string]
+      >,
+      never
+    >
+  >,
+  Assert<
+    Equal<
+      Extract<
+        | Types.ArcRefSpec
+        | { type: "array"; element: Types.ArraySpec }
+        | { type: "array"; element: Types.IndexSpec }
+        | { type: "array"; element: Types.DialogCursorSpec }
+        | { type: "struct"; fields: { x: Types.IndexSpec } }
+        | { type: "struct"; fields: { x: Types.DialogCursorSpec } },
+        DeclaredResult
+      >,
+      never
+    >
+  >,
+];
+void dependent;
+
+type DeclaredParameter = Types.HostOperationSpec["parameters"][number];
+type Wrapped<T> = T extends unknown
+  ?
+      | { type: "tuple"; elements: T[] }
+      | { type: "omittable"; spec: T }
+      | { type: "array"; element: T }
+      | { type: "struct"; fields: { field: T } }
+  : never;
+type CheckParameters = [
+  Assert<Equal<DeclaredParameter, Types.HostParameterSpec<Derived>>>,
+  Assert<
+    Equal<Types.HostParameterSpec, Types.ArcRefSpec | Types.HostFieldSpec>
+  >,
+  Assert<Equal<Extract<Types.ArcRefSpec, Types.HostFieldSpec<Derived>>, never>>,
+  Assert<Equal<Extract<Types.ArcRefSpec, DeclaredParameter>, Types.ArcRefSpec>>,
+  Assert<Equal<Extract<Wrapped<Types.ArcRefSpec>, DeclaredParameter>, never>>,
+  Assert<Equal<Extract<Wrapped<Derived>, DeclaredParameter>, Wrapped<Derived>>>,
+  Assert<
+    Equal<
+      Extract<
+        Derived | Wrapped<Derived> | Wrapped<Types.ArcRefSpec>,
+        Types.HostParameterSpec
+      >,
+      never
+    >
+  >,
+];
+
+function issuedReturnSpec(call: Types.HostCallBrief) {
+  const spec = hostCallReturnSpec(
+    new Map([["values", module]]),
+    call,
+    (ref: Types.ArcRef) => runtime.nodeForRef(ref),
+  );
+  type CheckReturn = Assert<Equal<typeof spec, Types.ChannelSpec | undefined>>;
+  return spec;
+}
+void issuedReturnSpec;

@@ -1,5 +1,4 @@
 import { validateFmtConfig } from "../spec/fmt.js";
-import { isHostStructFieldName } from "../spec/host-parameters.js";
 import { isStructFieldName } from "../spec/struct.js";
 import { validateSpec } from "../spec/validation.js";
 import type * as IR from "../types/ir.js";
@@ -598,13 +597,7 @@ const hostArgument: Rule = coded(
     }),
     object: record<Extract<IR.HostCallArgument, { kind: "object" }>>({
       kind: oneOf("object"),
-      value: map(
-        hostChild,
-        predicate(
-          (v) => typeof v === "string" && isHostStructFieldName(v),
-          "invalid Struct field name",
-        ),
-      ),
+      value: map(hostChild, structFieldName),
     }),
   } satisfies Record<IR.HostCallArgument["kind"], Rule>),
   "HOST_CALL_ARGUMENT",

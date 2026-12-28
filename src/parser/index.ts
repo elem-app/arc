@@ -3,9 +3,14 @@ import { parse as acornParse } from "acorn";
 
 import {
   acceptsHostArgumentCount,
+  hostArcRefArgument,
   hostOperationArity,
-  hostParameterValueSpec,
-} from "../spec/host-parameters.js";
+  type HostOperationSpecInstantiation,
+  hostValueSpec,
+  instantiateHostOperationReturnSpec,
+  instantiateHostOperationSpec,
+  resolveHostOperation,
+} from "../spec/host-operations.js";
 import {
   additionRule,
   arithmeticRule,
@@ -21,7 +26,6 @@ import {
   type ProducerContext,
   producerGuaranteesArray,
   producerGuaranteesArtifact,
-  resolveHostOperation,
   resolveProducer,
   resolveReferenceSpec,
   stringOperandRule,
@@ -374,13 +378,8 @@ export function validate(document: Document): ValidationIssue[] {
 }
 
 /**
- * Performs the static analysis pass over a parsed `Document`. One
- * reference-resolving walk produces both validation issues and the static
- * re-walk plan (per-node read-sets), so the read-set extraction stays in lockstep
- * with `validateNode`'s scope-tracking recursion rather than drifting in a
- * sibling pass.
- *
- * Neither product is stored on the `Document`; the IR stays pure parser output.
+ * Validate a parsed document and compute its read sets in the same lexical walk.
+ * Flag checks that require cross-document bindings. Analysis leaves the input unchanged.
  */
 export function analyzeDocument(
   document: Document,
@@ -388,23 +387,28 @@ export function analyzeDocument(
 ): DocumentAnalysis {
   const issues: ValidationIssue[] = [];
   const lintIssues: LintIssue[] = [];
-  const bySeg = new Map<Node, Map<SegKey, NodeReadSet>>();
+  const analysis: DocumentAnalysis = {
+    issues,
+    lintIssues,
+    rewalkPlan: { bySeg: new Map() },
+    requiresPostBindingValidation: false,
+  };
   activeReadSet = undefined;
   activeInvokeBuilders = [];
   mapContextStack = [];
   activeSegReadSets = undefined;
   validateDocumentStructure(document, issues);
   if (issues.length > 0) {
-    return { issues, lintIssues, rewalkPlan: { bySeg } };
+    return analysis;
   }
   validatePublicImportBindings(document, issues);
   if (issues.length > 0) {
-    return { issues, lintIssues, rewalkPlan: { bySeg } };
+    return analysis;
   }
   if (options.hostModules !== undefined) {
     validateDeclaredHostModules(document, options.hostModules, issues);
     if (issues.length > 0) {
-      return { issues, lintIssues, rewalkPlan: { bySeg } };
+      return analysis;
     }
   }
   validateDocumentShape(document, issues);
@@ -416,8 +420,7 @@ export function analyzeDocument(
     lintRootArc(root, lintIssues);
     lintArcCellReads(root, lintIssues);
     validateNode(root, {
-      issues,
-      lintIssues,
+      analysis,
       cells: [],
       visibleLocalNodes: new Set(document.roots.map((root) => root.identifier)),
       visibleImportNames: new Set(),
@@ -426,11 +429,11 @@ export function analyzeDocument(
       nodeLookup: new Map(
         document.roots.map((root) => [root.identifier, root]),
       ),
-      bySeg,
       hostModules: options.hostModules,
+      resolveImportedArc: options.resolveImportedArc,
     });
   }
-  return { issues, lintIssues, rewalkPlan: { bySeg } };
+  return analysis;
 }
 
 /**
@@ -3986,11 +3989,11 @@ type ReferenceValidationContext = {
   nodeLookup?: ReadonlyMap<string, Node>;
 };
 
-type ValidationOptions = {
+type ValidationOptions = DocumentAnalysisOptions & {
+  analysis?: DocumentAnalysis;
   forbidArtifactSemanticRefs?: boolean;
   expressionScope?: ExpressionScope;
   references?: ReferenceValidationContext;
-  hostModules?: ReadonlyMap<string, HostModuleSpec>;
 };
 
 const TRIGGER_VALIDATION_OPTIONS: ValidationOptions = {
@@ -4498,20 +4501,19 @@ function validateUnsetTarget(
 
 function validateNode(
   node: Node,
-  context: {
-    issues: ValidationIssue[];
-    lintIssues: LintIssue[];
+  context: DocumentAnalysisOptions & {
+    analysis: DocumentAnalysis;
     cells: Cell[];
     visibleLocalNodes: ReadonlySet<string>;
     visibleImportNames: ReadonlySet<string>;
     documentImportNames: ReadonlySet<string>;
     documentRoots: ReadonlySet<Node>;
     nodeLookup: Map<string, Node>;
-    bySeg: Map<Node, Map<SegKey, NodeReadSet>>;
-    hostModules?: ReadonlyMap<string, HostModuleSpec>;
   },
 ): void {
-  validateNodeShape(node, context.documentImportNames, context.issues);
+  const { analysis } = context;
+  const { issues, lintIssues } = analysis;
+  validateNodeShape(node, context.documentImportNames, issues);
   const cells = [...context.cells, ...node.cells];
   const childNames = new Set(node.children.map((child) => child.identifier));
   const visibleLocalNodes = new Set([
@@ -4530,6 +4532,8 @@ function validateNode(
   const baseOptions: ValidationOptions = {
     expressionScope: "ordinary",
     hostModules: context.hostModules,
+    resolveImportedArc: context.resolveImportedArc,
+    analysis,
     references: {
       documentRoots: context.documentRoots,
       currentNode: node,
@@ -4564,31 +4568,25 @@ function validateNode(
   const segReadSets = new Map<SegKey, NodeReadSet>();
   activeReadSet = builder;
   activeSegReadSets = segReadSets;
-  activeLintSite = { issues: context.lintIssues, loc: node.loc };
+  activeLintSite = { issues: lintIssues, loc: node.loc };
   try {
     if (node.guidance !== undefined)
       validateSemanticString(
         node.guidance,
         cells,
         nodeNames,
-        context.issues,
+        issues,
         baseOptions,
       );
     for (const cell of node.cells) {
       noteLintLoc(cell.loc);
       const questions = isObservableCell(cell) ? observingQuestions(cell) : [];
       for (const question of questions) {
-        validateSemanticString(
-          question,
-          cells,
-          nodeNames,
-          context.issues,
-          baseOptions,
-        );
+        validateSemanticString(question, cells, nodeNames, issues, baseOptions);
       }
       if (cell.type === "artifact" && cell.initializer !== undefined) {
         if (containsBriefableExpression(cell.initializer)) {
-          context.issues.push({
+          issues.push({
             code: "INVALID_ARTIFACT_CELL_SPEC",
             message: `Artifact ${cell.name} path cannot contain judge() or host call expressions`,
             loc: cell.loc,
@@ -4598,36 +4596,29 @@ function validateNode(
           cell.initializer,
           cells,
           nodeNames,
-          context.issues,
+          issues,
           baseOptions,
         );
       }
     }
 
     for (const statement of node.statements) {
-      validateStatement(
-        statement,
-        cells,
-        nodeNames,
-        context.issues,
-        [],
-        baseOptions,
-      );
+      validateStatement(statement, cells, nodeNames, issues, [], baseOptions);
     }
     lintNodeStatements(node, {
-      lintIssues: context.lintIssues,
+      lintIssues,
       nodeLookup,
       cellTypes: new Map(cells.map((cell) => [cell.name, cell.type])),
       inInvoke: false,
     });
-    lintNodeBareCellBooleans(node, context.lintIssues);
-    lintNodeReadBeforeSet(node, context.lintIssues);
+    lintNodeBareCellBooleans(node, lintIssues);
+    lintNodeReadBeforeSet(node, lintIssues);
     for (const statement of node.trigger ?? []) {
       validateTriggerStatement(
         statement,
         cells,
         nodeNames,
-        context.issues,
+        issues,
         [],
         triggerOptions,
       );
@@ -4637,7 +4628,7 @@ function validateNode(
         statement,
         cells,
         nodeNames,
-        context.issues,
+        issues,
         [],
         baseOptions,
       );
@@ -4647,7 +4638,7 @@ function validateNode(
         statement,
         cells,
         nodeNames,
-        context.issues,
+        issues,
         [],
         baseOptions,
       );
@@ -4657,19 +4648,19 @@ function validateNode(
         statement,
         cells,
         nodeNames,
-        context.issues,
+        issues,
         [],
         effectsOptions,
       );
     }
     if (node.catchInterruption !== undefined) {
-      validateInterruptionCompletion(node.catchInterruption, context.issues);
+      validateInterruptionCompletion(node.catchInterruption, issues);
       for (const statement of node.catchInterruption) {
         validateCatchDeflectionStatement(
           statement,
           cells,
           nodeNames,
-          context.issues,
+          issues,
           [],
           { ...baseOptions, expressionScope: "catchInterruption" },
         );
@@ -4680,7 +4671,7 @@ function validateNode(
         statement,
         cells,
         nodeNames,
-        context.issues,
+        issues,
         [],
         catchDeflectionOptions,
       );
@@ -4691,22 +4682,16 @@ function validateNode(
     activeLintSite = undefined;
   }
   segReadSets.set(nodeSegKey("body"), finalizeReadSet(builder));
-  context.bySeg.set(node, segReadSets);
+  analysis.rewalkPlan.bySeg.set(node, segReadSets);
 
   for (const child of node.children) {
     validateNode(child, {
-      issues: context.issues,
-      lintIssues: context.lintIssues,
-      cells: cells,
-      // Carry ancestor declarations into the child scope; nearer children
-      // shadow them. Cells accumulate independently above.
+      ...context,
+      // Nearer children shadow ancestor declarations. Cells accumulate independently.
+      cells,
       visibleLocalNodes,
       visibleImportNames,
-      documentImportNames: context.documentImportNames,
-      documentRoots: context.documentRoots,
       nodeLookup,
-      bySeg: context.bySeg,
-      hostModules: context.hostModules,
     });
   }
 }
@@ -4941,11 +4926,25 @@ function mapResultsElementSpec(
   return spec?.type === "array" ? spec.element : undefined;
 }
 
+function referencedArcAt(call: HostCall, options: ValidationOptions) {
+  return (index: number) => {
+    const site = hostArcRefArgument(call, index);
+    const refs = options.references;
+    if (!site || !refs) return undefined;
+    const local = refs.nodeLookup?.get(site.identifier);
+    if (local) return refs.documentRoots.has(local) ? local : undefined;
+    return refs.visibleImportNames.has(site.identifier)
+      ? options.resolveImportedArc?.(site)
+      : undefined;
+  };
+}
+
 function producerContext(
   cells: Cell[],
   signature: NodeSignature | undefined,
   options: ValidationOptions = {},
 ): ProducerContext {
+  const { hostModules } = options;
   const map = mapContextStack[mapContextStack.length - 1];
   return {
     cells,
@@ -4956,15 +4955,14 @@ function producerContext(
           resultSpec: map.resultsSpec,
         }
       : undefined,
-    resolveHostOperation:
-      options.hostModules === undefined
-        ? undefined
-        : (call) => {
-            const resolution = resolveHostOperation(options.hostModules!, call);
-            return resolution.kind === "resolved"
-              ? resolution.operation
-              : undefined;
-          },
+    hostCallReturnSpec: hostModules
+      ? (call) =>
+          instantiateHostOperationReturnSpec(
+            hostModules,
+            call,
+            referencedArcAt(call, options),
+          )
+      : undefined,
   };
 }
 
@@ -5962,10 +5960,36 @@ function validateHostCall(
     options.references?.currentNode.signature,
     options,
   );
+  const arcAt = referencedArcAt(action, options);
+  function checkInstantiation(result: HostOperationSpecInstantiation<unknown>) {
+    if (result.kind === "deferred") {
+      const site = hostArcRefArgument(action, result.parameter);
+      if (
+        site &&
+        options.analysis &&
+        options.references &&
+        resolveTargetBinding(site.identifier, options.references) === "imported"
+      ) {
+        options.analysis.requiresPostBindingValidation = true;
+      }
+    } else if (result.kind === "invalid") {
+      const root = hostArcRefArgument(action, result.parameter)!;
+      issues.push({
+        code: "HOST_CHANNEL_PROJECTION",
+        message: `In host action ${path}, ${root.identifier}.${result.detail}`,
+        loc: action.loc,
+      });
+    }
+  }
   action.arguments.forEach((argument, index) => {
-    const parameter = hostParameterValueSpec(operation.parameters[index]!);
+    const declaration = operation.parameters[index]!;
+    const parameter = instantiateHostOperationSpec(declaration, arcAt);
+    if (parameter.kind !== "resolved") return checkInstantiation(parameter);
     if (
-      judgeHostArgument(argument, parameter, context).kind === "incompatible"
+      parameter.spec.type === "arcRef"
+        ? !hostArcRefArgument(action, index)
+        : judgeHostArgument(argument, hostValueSpec(parameter.spec), context)
+            .kind === "incompatible"
     ) {
       issues.push({
         code: "HOST_ARGUMENT_TYPE",
@@ -5974,6 +5998,8 @@ function validateHostCall(
       });
     }
   });
+  if (operation.returns)
+    checkInstantiation(instantiateHostOperationSpec(operation.returns, arcAt));
 }
 
 function validateSemanticString(

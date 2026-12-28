@@ -1,4 +1,5 @@
-import { admitValue, resolveHostOperation } from "../spec/resolution.js";
+import { hostCallReturnSpec } from "../spec/host-operations.js";
+import { admitValue } from "../spec/resolution.js";
 import type {
   ActionPoisonReason,
   ActionReport,
@@ -32,6 +33,7 @@ import {
   type ObservedValue,
   type PayloadValue,
 } from "../types/value.js";
+import type { RegistryEntry } from "./state.js";
 
 export type ReportValidation<TReport> = {
   accepted: TReport;
@@ -312,6 +314,7 @@ export function admitHostCallResults(
   calls: readonly HostCallBrief[],
   reports: Readonly<Record<string, HostCallReport>>,
   modules: ReadonlyMap<string, HostModuleSpec>,
+  entries: ReadonlyMap<ArcRef, RegistryEntry>,
   valueDemands: ReadonlySet<string>,
 ): {
   accepted?: Record<string, HostCallReport>;
@@ -331,22 +334,20 @@ export function admitHostCallResults(
           : { status: "resolved" };
       continue;
     }
-    const path = [call.module, ...call.target, call.operation].join(".");
-    const resolution = resolveHostOperation(modules, call);
-    if (
-      resolution.kind === "unresolved" ||
-      resolution.operation.returns === undefined
-    ) {
-      throw new Error(
-        `Value-demanding host call ${path} no longer resolves to an operation with a result`,
-      );
-    }
     if (!("value" in report) || report.value === undefined) {
       accepted[id] = { status: "resolved" };
       continue;
     }
     const value = report.value;
-    const admission = admitValue(resolution.operation.returns, value);
+    const path = [call.module, ...call.target, call.operation].join(".");
+    const spec = hostCallReturnSpec(
+      modules,
+      call,
+      (ref) => entries.get(ref)?.root,
+    );
+    if (!spec)
+      throw new Error(`Value-demanding host call ${path} has no return spec`);
+    const admission = admitValue(spec, value);
     if (!admission.admitted) {
       issues.push(
         buildInvalidItemIssue(

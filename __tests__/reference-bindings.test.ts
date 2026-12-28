@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { hmd } from "../src/host-utils/index.js";
 import { parse, validate } from "../src/parser/index.js";
 import { Runtime, toArcRef, toNodeRef } from "../src/runtime/index.js";
 import type {
@@ -392,4 +393,37 @@ describe("initialization reference binding", () => {
       runtime.nodeForRef(toNodeRef("a", ["Main", "Wrong#body/0c/0"])),
     ).toBeUndefined();
   });
+});
+
+it("retains sibling read sets when dependent host operation specs are checked during init", () => {
+  const spec = hmd.define({
+    get: (root = hmd.ArcRef()) => hmd.ReturnsOf(root),
+  });
+  const runtime = new Runtime({ hostModules: new Map([["p", spec]]) })
+    .add(
+      "main",
+      parse(`"arc"; import P from "host:p"; import {Root} from "dep";
+   function Main(){
+     let data=Struct({text:Str()});
+     data.$set(P.get(Root.ref));
+     if (Sibling.state != State.COVERED) $instruct(\`Result \${data.text}\`);
+     function Sibling(){}
+   }`),
+    )
+    .add("dep", parse('"arc"; function Root(args={},returns={text:Str()}){}'))
+    .init();
+  const first = start(runtime);
+  const next = progressBrief(runtime, first, {
+    move: "proceed",
+    hostCalls: {
+      [first.hostCalls[0]!.id]: { status: "resolved", value: { text: "ok" } },
+    },
+  });
+  expect(texts(next)).toEqual(["Result ok"]);
+  expect(
+    progressTerminal(runtime, next, {
+      move: "proceed",
+      instructions: appliedInstructions(next),
+    }).outcome,
+  ).toBe("covered");
 });

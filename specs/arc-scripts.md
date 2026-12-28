@@ -815,7 +815,7 @@ Records.$record({
 });
 ```
 
-Object arguments use static named data properties. Field names must be nonempty, cannot begin with `$`, and cannot be `__proto__`, `prototype`, or `constructor`. Duplicate keys, accessors, methods, computed keys, and spread are invalid.
+Object arguments use static named data properties. Field names must be nonempty, cannot begin with `$`, and cannot be `__proto__`, `prototype`, `constructor`, or `isUnset`. Duplicate keys, accessors, methods, computed keys, and spread are invalid.
 
 For template literals, the host module's declaration determines whether the use site is a value use site or a semantic-text use site. The template literal must conform to that use.
 

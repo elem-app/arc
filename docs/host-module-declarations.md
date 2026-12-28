@@ -43,7 +43,7 @@ Arc passes arguments by position. Parameter names such as `name` and `artifact` 
 
 ## Arguments and returned values
 
-An argument can use any value marker in the reference below. Arrays, tuples, and structs can nest recursively.
+Arguments can combine arrays, tuples and structs recursively.
 
 An operation’s returned value can be declared with `hmd.Bool()`, `hmd.Str()`, `hmd.Enum(...)`, `hmd.Num()`, `hmd.Union(...)`, `hmd.Index()`, `hmd.Artifact()`, or `hmd.Dialog.Cursor()`.
 
@@ -72,10 +72,38 @@ An Arc caller can use an operation's returned value in an expression, such as `S
 | `hmd.Index()` | A non-negative safe integer. |
 | `hmd.Artifact()` | An artifact. |
 | `hmd.Dialog.Cursor()` | A dialog cursor. |
+| `hmd.ArcRef()` | A direct Arc root reference such as `ResearchCompany.ref`. Only a required positional parameter can use this marker. |
+| `hmd.ArgsOf(target)` | A complete record of the target root's argument channels. |
+| `hmd.ReturnsOf(target)` | A complete record of the target root's return channels. |
 | `hmd.Array(marker)` | An array in which every element satisfies the given marker. |
 | `hmd.Tuple([markerA, markerB])` | An array with exactly the listed positions, each satisfying its corresponding marker. |
 | `hmd.Struct({ field: marker })` | An object with the declared fields, each satisfying its corresponding marker. |
 | `hmd.SemanticText()` | Semantic text. |
+
+## Records from an Arc root
+
+The caller selects a local or imported root with `Root.ref`. The host receives its canonical ArcRef string. The dependent type expressions `hmd.ArgsOf(target)` and `hmd.ReturnsOf(target)` can appear wherever a struct is allowed in a host parameter spec or host return spec.
+
+Suppose a `Fixtures` module looks up a saved result by Arc root and argument record.
+
+```js
+const fixturesModule = hmd.define({
+  lookup: (target = hmd.ArcRef(), input = hmd.ArgsOf(target)) =>
+    hmd.ReturnsOf(target),
+});
+```
+
+If `ResearchCompany` declares `args = { company: Str(), market: Str() }` and `returns = { summary: Str(), confidence: Num() }`, the call `Fixtures.lookup(ResearchCompany.ref, { company: "Apple", market: "US" })` returns a record such as `{ summary: "Apple US", confidence: 0.8 }`.
+
+During `hmd.define`, JavaScript evaluates parameter defaults from left to right. A parameter can refer to an earlier `hmd.ArcRef()` marker in the same operation. The return spec can refer to any of the operation’s ArcRef parameters.
+
+Each record includes every channel in the selected namespace, so every channel must have a valid struct field name and type. For example, `Index` and `Dialog.Cursor` channels cannot be struct fields. An empty namespace yields `Struct({})`. Arc checks the record during `Runtime.add()` for a local root or during `Runtime.init()` when an imported root binds. If a channel cannot form a field, `HOST_CHANNEL_PROJECTION` identifies the operation, root, namespace and field.
+
+### Normalized operation
+
+In the `HostOperationSpec` for `lookup`, the first parameter is an `ArcRefSpec` (`{ type: "arcRef" }`). The second parameter is `{ type: "argsOf", parameter: 0 }` and the return spec is `{ type: "returnsOf", parameter: 0 }`. In both expressions, `parameter` is the zero-based index of `target`.
+
+`HostParameterSpec` and `ChannelSpec` describe concrete specs by default. `HostOperationSpec` supplies `ArgsOfSpec | ReturnsOfSpec` as their type argument to allow dependent type expressions in declarations.
 
 ## Scalar alternatives with union
 
@@ -105,9 +133,9 @@ const storeModule = hmd.define({
 
 Arc callers may write `Store.lookup("x")` or `Store.lookup("x", 10)`.
 
-Required arguments precede omittable arguments. A caller can omit any trailing portion of the omittable arguments, and an operation may make all its arguments omittable. Named struct fields have no ordering requirement; omittable fields may appear anywhere in the declaration.
+Required arguments precede omittable arguments. A caller can omit any trailing portion of the omittable arguments. An operation can make all its arguments omittable if none is an ArcRef. Named struct fields can be omittable in any order.
 
-`Omittable` can wrap any value marker. It applies only to operation parameters and struct fields; wrapping array elements, tuple positions, another `Omittable`, or an operation's returned value is invalid.
+`Omittable` can wrap any value marker except `ArcRef`. It applies only to operation parameters and struct fields. Wrapping array elements, tuple positions, another `Omittable`, or an operation's returned value is invalid.
 
 ## Object arguments with struct
 
@@ -154,7 +182,9 @@ const recordsModule = hmd.define({
 
 Here, the caller may omit `context` entirely. When it supplies `context`, it must include `instruction` and may omit `attachment`.
 
-Field names must be nonempty, cannot begin with `$`, and cannot be `__proto__`, `prototype`, or `constructor`.
+An `Array(Struct(...))` cell, channel or field can supply a whole array of records. Arc applies the same field checks to every row, including records in arrays nested inside another struct. An absent omittable field stays absent.
+
+Field names must be nonempty, cannot begin with `$`, and cannot be `__proto__`, `prototype`, `constructor`, or `isUnset`.
 
 ## Declaration errors and call validation
 

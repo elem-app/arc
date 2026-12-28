@@ -11,7 +11,9 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { hmd } from "../src/host-utils/index.js";
 import { parse } from "../src/parser/index.js";
+import { Runtime as ArcRuntime } from "../src/runtime/index.js";
 import {
   beginValuePin,
   settleHostCallPin,
@@ -1170,4 +1172,46 @@ describe("Union replay", () => {
       }
     }
   });
+});
+
+it("checks a restored ArcRef argument pin against its registered target before emission", () => {
+  const doc =
+    parse(`"arc"; import P from "host:p"; function Main(){let answer=Struct({x:Num()}); answer.$set(P.call(A.ref)); $instruct(\`x=\${answer.x}\`);}
+ function A(args={},returns={x:Num()}){} function B(args={},returns={x:Num()}){}`);
+  const spec = hmd.define({
+    call: (target = hmd.ArcRef()) => hmd.ReturnsOf(target),
+  });
+  const make = () =>
+    new ArcRuntime({ hostModules: new Map([["p", spec]]) })
+      .add("pin", doc)
+      .init();
+  const first = actionProgress(
+    make().enterArc(arc("pin", "Main"), () => EMPTY_DIALOG),
+  );
+  const saved = JSON.stringify(first.traversals);
+  const tampered = JSON.parse(saved) as ArcTraversalSet;
+  const entry = Object.values(tampered[0]!.frame.pinTapes)
+    .flatMap((tape) => Object.values(tape ?? {}).flat())
+    .find((pin) => pin.kind === "value" && pin.value === arc("pin", "A"));
+  if (entry?.kind !== "value") throw new Error("Expected an ArcRef pin");
+  entry.value = arc("pin", "B");
+  const bad = make().start(tampered, () => EMPTY_DIALOG);
+  expect(bad).toMatchObject({
+    outcome: "poisoned",
+    issues: expect.arrayContaining([
+      expect.objectContaining({ reasonCode: "invalid-host-argument" }),
+    ]),
+  });
+  const rt = make();
+  const valid = actionProgress(rt.start(JSON.parse(saved), () => EMPTY_DIALOG));
+  expect(valid.hostCalls).toEqual(first.hostCalls);
+  const reply = actionProgress(
+    rt.progress(valid, {
+      move: "proceed",
+      hostCalls: {
+        [first.hostCalls[0]!.id]: { status: "resolved", value: { x: 7 } },
+      },
+    }),
+  );
+  expect(reply.instructions[0]?.text).toBe("x=7");
 });

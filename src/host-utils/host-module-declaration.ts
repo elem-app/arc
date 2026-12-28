@@ -1,23 +1,28 @@
-import {
-  cloneParameterSpec,
-  isHostStructFieldName,
-} from "../spec/host-parameters.js";
+import { cloneParameterSpec } from "../spec/host-operations.js";
+import { isStructFieldName } from "../spec/struct.js";
 import { validateHostModuleSpec, validateSpec } from "../spec/validation.js";
 import {
   isUnionMemberSpec,
+  type ArcRefSpec,
+  type ArgsOfSpec,
   type ChannelSpec,
+  type HostFieldSpec,
   type HostModuleSpec,
   type HostNamespaceSpec,
   type HostOperationSpec,
   type HostParameterSpec,
-  type HostParameterValueSpec,
+  type HostValueSpec,
+  type ReturnsOfSpec,
   type ScalarSpec,
   type UnionSpec,
 } from "../types/spec.js";
 
 declare const tokenType: unique symbol;
 
-type DeclarationToken<Spec extends HostParameterSpec = HostParameterSpec> = {
+type DeclarationToken<
+  Spec extends HostParameterSpec<ArgsOfSpec | ReturnsOfSpec> =
+    HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>,
+> = {
   readonly [tokenType]: Spec;
 };
 
@@ -27,7 +32,9 @@ type TokenSpec<Token> =
 
 /** The struct spec `hmd.Struct(fields)` captures, field by field. */
 type StructTokenSpec<
-  Fields extends Readonly<Record<string, DeclarationToken>>,
+  Fields extends Readonly<
+    Record<string, DeclarationToken<HostFieldSpec<ArgsOfSpec | ReturnsOfSpec>>>
+  >,
 > = {
   type: "struct";
   fields: { -readonly [Name in keyof Fields]: TokenSpec<Fields[Name]> };
@@ -35,7 +42,7 @@ type StructTokenSpec<
 
 type OperationDeclaration = (
   ...parameters: never[]
-) => DeclarationToken<ChannelSpec> | void;
+) => DeclarationToken<ChannelSpec<ArgsOfSpec | ReturnsOfSpec>> | void;
 
 type NamespaceDeclaration = {
   readonly [name: string]: NamespaceDeclaration | OperationDeclaration;
@@ -48,7 +55,7 @@ type CaptureFrame = {
 
 type TokenRecord = {
   frame: CaptureFrame;
-  spec: HostParameterSpec;
+  spec: HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>;
 };
 
 type DeclarationError = Error & {
@@ -181,7 +188,7 @@ function captureOperation(
   }
 
   let parameterTokens = frame.tokens;
-  let returns: ChannelSpec | undefined;
+  let returns: HostOperationSpec["returns"];
   if (result !== undefined) {
     const resultToken = asToken(result, path, "operation result");
     const record = tokenRecords.get(resultToken as object);
@@ -199,7 +206,7 @@ function captureOperation(
       declarationError(path, "operation result must be an Arc channel spec");
     }
     parameterTokens = frame.tokens.slice(0, -1);
-    returns = cloneParameterSpec(record.spec) as ChannelSpec;
+    returns = cloneParameterSpec(record.spec);
   }
 
   return {
@@ -215,7 +222,9 @@ function captureOperation(
   };
 }
 
-function createToken<Spec extends HostParameterSpec>(
+function createToken<
+  Spec extends HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>,
+>(
   spec: Spec,
   children: readonly DeclarationToken[] = [],
 ): DeclarationToken<Spec> {
@@ -251,9 +260,9 @@ function createToken<Spec extends HostParameterSpec>(
   return token;
 }
 
-function scalarToken<Spec extends HostParameterSpec>(
-  spec: Spec,
-): DeclarationToken<Spec> {
+function scalarToken<
+  Spec extends HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>,
+>(spec: Spec): DeclarationToken<Spec> {
   return createToken(spec);
 }
 
@@ -290,7 +299,19 @@ function unionToken(
   return createToken({ type: "union", members: specs }, children);
 }
 
-function arrayToken<Spec extends HostParameterValueSpec>(
+/** Refer to a live parameter without consuming it as a composite child. */
+function arcRefParameterIndex(target: DeclarationToken<ArcRefSpec>): number {
+  const frame = activeCapture;
+  const index = frame?.tokens.indexOf(target) ?? -1;
+  if (index < 0 || tokenRecords.get(target)?.spec.type !== "arcRef")
+    declarationError(
+      frame?.path ?? "$",
+      "Expected an ArcRef parameter from the current operation",
+    );
+  return index;
+}
+
+function arrayToken<Spec extends HostValueSpec<ArgsOfSpec | ReturnsOfSpec>>(
   element: DeclarationToken<Spec>,
 ): DeclarationToken<{ type: "array"; element: Spec }> {
   const spec = valueTokenSpec(element, activeCapture?.path ?? "$", "Array");
@@ -304,10 +325,12 @@ function arrayToken<Spec extends HostParameterValueSpec>(
 }
 
 function tupleToken(
-  elements: readonly DeclarationToken<HostParameterValueSpec>[],
+  elements: readonly DeclarationToken<
+    HostValueSpec<ArgsOfSpec | ReturnsOfSpec>
+  >[],
 ): DeclarationToken<{
   type: "tuple";
-  elements: HostParameterValueSpec[];
+  elements: HostValueSpec<ArgsOfSpec | ReturnsOfSpec>[];
 }> {
   const copied = inspectTokenArray(
     elements,
@@ -326,24 +349,29 @@ function tupleToken(
 }
 
 function omittableToken(
-  value: DeclarationToken<HostParameterValueSpec>,
-): DeclarationToken<{ type: "omittable"; spec: HostParameterValueSpec }> {
+  value: DeclarationToken<HostValueSpec<ArgsOfSpec | ReturnsOfSpec>>,
+): DeclarationToken<{
+  type: "omittable";
+  spec: HostValueSpec<ArgsOfSpec | ReturnsOfSpec>;
+}> {
   const spec = valueTokenSpec(value, activeCapture?.path ?? "$", "Omittable");
   return createToken({ type: "omittable", spec }, [value]);
 }
 
 function structToken<
-  const Fields extends Readonly<Record<string, DeclarationToken>>,
+  const Fields extends Readonly<
+    Record<string, DeclarationToken<HostFieldSpec<ArgsOfSpec | ReturnsOfSpec>>>
+  >,
 >(fields: Fields): DeclarationToken<StructTokenSpec<Fields>> {
   const path = activeCapture?.path ?? "$";
   const object = inspectNamespace(fields, path);
   const children: DeclarationToken[] = [];
-  const entries: [string, HostParameterSpec][] = [];
+  const entries: [string, HostFieldSpec<ArgsOfSpec | ReturnsOfSpec>][] = [];
   for (const name of Reflect.ownKeys(object)) {
-    if (typeof name !== "string" || !isHostStructFieldName(name)) {
+    if (typeof name !== "string" || !isStructFieldName(name)) {
       declarationError(
         path,
-        "Struct field names must be nonempty strings, cannot begin with $, and cannot be __proto__, prototype, or constructor",
+        "Struct field names must be nonempty strings, cannot begin with $, and cannot be __proto__, prototype, constructor, or isUnset",
       );
     }
     const fieldPath = propertyPath(path, name);
@@ -356,7 +384,7 @@ function structToken<
     }
     const token = asToken(descriptor.value, fieldPath, "Struct field");
     children.push(token);
-    entries.push([name, tokenRecords.get(token as object)!.spec]);
+    entries.push([name, fieldTokenSpec(token, fieldPath)]);
   }
   // Integer-like object keys enumerate in numeric order, independent of capture order.
   const captured = activeCapture?.tokens ?? [];
@@ -371,13 +399,23 @@ function structToken<
   ) as DeclarationToken<StructTokenSpec<Fields>>;
 }
 
+function fieldTokenSpec(
+  token: DeclarationToken,
+  path: string,
+): HostFieldSpec<ArgsOfSpec | ReturnsOfSpec> {
+  const { spec } = tokenRecords.get(token)!;
+  if (spec.type === "arcRef")
+    declarationError(path, "ArcRef requires a top-level required parameter");
+  return spec;
+}
+
 function valueTokenSpec(
   value: unknown,
   path: string,
   owner: string,
-): HostParameterValueSpec {
+): HostValueSpec<ArgsOfSpec | ReturnsOfSpec> {
   const token = asToken(value, path, `${owner} child`);
-  const { spec } = tokenRecords.get(token as object)!;
+  const spec = fieldTokenSpec(token, path);
   if (spec.type === "omittable") {
     declarationError(
       path,
@@ -473,37 +511,20 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return typeof Reflect.get(value, "then") === "function";
 }
 
-function isChannelSpec(spec: HostParameterSpec): spec is ChannelSpec {
-  switch (spec.type) {
-    case "boolean":
-    case "string":
-    case "enum":
-    case "number":
-    case "index":
-    case "artifact":
-    case "dialogCursor":
-    case "union":
-      return true;
-    case "array":
-      return (
-        spec.element.type === "boolean" ||
-        spec.element.type === "string" ||
-        spec.element.type === "enum" ||
-        spec.element.type === "number" ||
-        spec.element.type === "artifact" ||
-        isObservableFieldSpec(spec.element)
-      );
-    case "struct":
-      return Object.values(spec.fields).every(isObservableFieldSpec);
-    case "omittable":
-    case "tuple":
-    case "semanticText":
-      return false;
-  }
+function isChannelSpec(
+  spec: HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>,
+): spec is ChannelSpec<ArgsOfSpec | ReturnsOfSpec> {
+  return (
+    spec.type === "dialogCursor" ||
+    spec.type === "index" ||
+    isObservableFieldSpec(spec)
+  );
 }
 
 /** Whether a host parameter marker can declare an observable Arc struct field. */
-function isObservableFieldSpec(spec: HostParameterSpec): boolean {
+function isObservableFieldSpec(
+  spec: HostParameterSpec<ArgsOfSpec | ReturnsOfSpec>,
+): boolean {
   switch (spec.type) {
     case "boolean":
     case "string":
@@ -511,6 +532,8 @@ function isObservableFieldSpec(spec: HostParameterSpec): boolean {
     case "number":
     case "artifact":
     case "union":
+    case "argsOf":
+    case "returnsOf":
       return true;
     case "array":
       return (
@@ -550,6 +573,18 @@ function declarationError(
 
 export const hmd = Object.freeze({
   define,
+  /** A required direct root reference. */
+  ArcRef: (): DeclarationToken<ArcRefSpec> => createToken({ type: "arcRef" }),
+  /** The referenced root's complete argument record. */
+  ArgsOf: (
+    target: DeclarationToken<ArcRefSpec>,
+  ): DeclarationToken<ArgsOfSpec> =>
+    createToken({ type: "argsOf", parameter: arcRefParameterIndex(target) }),
+  /** The referenced root's complete return record. */
+  ReturnsOf: (
+    target: DeclarationToken<ArcRefSpec>,
+  ): DeclarationToken<ReturnsOfSpec> =>
+    createToken({ type: "returnsOf", parameter: arcRefParameterIndex(target) }),
   Bool: () => scalarToken({ type: "boolean" }),
   Str: () => scalarToken({ type: "string" }),
   Enum: enumToken,

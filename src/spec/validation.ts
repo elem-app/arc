@@ -1,14 +1,17 @@
 import {
   isUnionMemberSpec,
   type HostModuleSpecIssue,
-  type HostParameterSpec,
+  type HostOperationSpec,
   type SpecViolation,
 } from "../types/spec.js";
 import { isPlainRecord } from "../types/value.js";
-import { isHostStructFieldName } from "./host-parameters.js";
 import { isStructFieldName } from "./struct.js";
 
 type HostSpecValidationContext = "parameter" | "field" | "argument" | "result";
+
+type OperationValidationState = HostSpecValidationState & {
+  arcRefParameterIndices: Set<number>;
+};
 
 type HostSpecValidationState = {
   visiting: WeakSet<object>;
@@ -101,30 +104,39 @@ function validateHostOperation(
       issues,
     );
     if (!parameters) return;
+    const operation = { ...state, arcRefParameterIndices: new Set<number>() };
     const parameterIssueCount = issues.length;
     parameters.forEach((parameter, index) => {
+      const before = issues.length;
       const parameterPath = `${path}.parameters[${index}]`;
       validateHostParameterSpec(
         parameter,
         parameterPath,
         "parameter",
         issues,
-        state,
+        operation,
       );
+      if (
+        issues.length === before &&
+        (parameter as HostOperationSpec["parameters"][number]).type === "arcRef"
+      )
+        operation.arcRefParameterIndices.add(index);
     });
     if (issues.length === parameterIssueCount) {
       let omittable = false;
-      (parameters as HostParameterSpec[]).forEach((parameter, index) => {
-        if (parameter.type === "omittable") {
-          omittable = true;
-        } else if (omittable) {
-          hostSpecIssue(
-            issues,
-            `${path}.parameters[${index}]`,
-            "required parameters cannot follow omittable parameters",
-          );
-        }
-      });
+      (parameters as HostOperationSpec["parameters"]).forEach(
+        (parameter, index) => {
+          if (parameter.type === "omittable") {
+            omittable = true;
+          } else if (omittable) {
+            hostSpecIssue(
+              issues,
+              `${path}.parameters[${index}]`,
+              "required parameters cannot follow omittable parameters",
+            );
+          }
+        },
+      );
     }
     if (Object.hasOwn(object, "returns")) {
       validateHostParameterSpec(
@@ -132,7 +144,7 @@ function validateHostOperation(
         `${path}.returns`,
         "result",
         issues,
-        state,
+        operation,
       );
     }
   } finally {
@@ -145,7 +157,7 @@ function validateHostParameterSpec(
   path: string,
   context: HostSpecValidationContext,
   issues: HostModuleSpecIssue[],
-  state: HostSpecValidationState,
+  state: OperationValidationState,
 ): void {
   const object = inspectHostSpecObject(value, path, issues);
   if (!object) return;
@@ -154,6 +166,32 @@ function validateHostParameterSpec(
     const type = object.type;
     if (typeof type !== "string") {
       hostSpecIssue(issues, `${path}.type`, "spec type must be a string");
+      return;
+    }
+    if (type === "arcRef") {
+      exactHostSpecKeys(object, ["type"], path, issues);
+      if (context !== "parameter")
+        hostSpecIssue(
+          issues,
+          path,
+          "ArcRef requires a top-level required parameter",
+        );
+      return;
+    }
+    if (type === "argsOf" || type === "returnsOf") {
+      if (!exactHostSpecKeys(object, ["type", "parameter"], path, issues))
+        return;
+      const index = object.parameter;
+      if (
+        typeof index !== "number" ||
+        !Number.isSafeInteger(index) ||
+        !state.arcRefParameterIndices.has(index)
+      )
+        hostSpecIssue(
+          issues,
+          path + ".parameter",
+          "expected the index of an earlier ArcRef parameter",
+        );
       return;
     }
     if (type === "union") {
@@ -225,6 +263,8 @@ function validateHostParameterSpec(
           element.type !== "number" &&
           element.type !== "union" &&
           element.type !== "artifact" &&
+          element.type !== "argsOf" &&
+          element.type !== "returnsOf" &&
           element.type !== "struct"
         ) {
           hostSpecIssue(
@@ -290,11 +330,11 @@ function validateHostParameterSpec(
       if (!fields) return;
       for (const [name, field] of Object.entries(fields)) {
         const fieldPath = `${path}.fields[${JSON.stringify(name)}]`;
-        if (!isHostStructFieldName(name)) {
+        if (!isStructFieldName(name)) {
           hostSpecIssue(
             issues,
             fieldPath,
-            "Struct field names must be nonempty, cannot begin with $, and cannot be __proto__, prototype, or constructor",
+            "Struct field names must be nonempty, cannot begin with $, and cannot be __proto__, prototype, constructor, or isUnset",
           );
           continue;
         }
@@ -355,7 +395,7 @@ function validateHostStructResultSpec(
   object: Record<string, unknown>,
   path: string,
   issues: HostModuleSpecIssue[],
-  state: HostSpecValidationState,
+  state: OperationValidationState,
 ): void {
   const fields = inspectHostSpecObject(object.fields, `${path}.fields`, issues);
   if (!fields) return;

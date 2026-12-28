@@ -11,7 +11,7 @@ import { validateHostModuleSpec } from "../src/spec/validation.js";
 import type {
   ArcTraversalSet,
   HostModuleSpec,
-  HostParameterValueSpec,
+  HostValueSpec,
 } from "../src/types/index.js";
 
 import { actionProgress, EMPTY_DIALOG, startRun } from "./helpers.js";
@@ -201,7 +201,7 @@ describe("omittable host parameters", () => {
               parameters: [
                 ...Array.from(
                   { length: required },
-                  (): HostParameterValueSpec => ({ type: "number" }),
+                  (): HostValueSpec => ({ type: "number" }),
                 ),
                 ...Array.from({ length: omittable }, () => ({
                   type: "omittable" as const,

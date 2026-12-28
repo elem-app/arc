@@ -4,14 +4,17 @@
  */
 
 import { isPlainRecord, type PayloadValue } from "../types/value.js";
-import { isHostStructFieldName } from "./host-parameters.js";
 
-/**
- * Field names admitted by authored Struct declarations: safe record names that
- * do not collide with the `isUnset()` check.
- */
+/** Structs and host call objects reserve `isUnset` for the cell check. */
 export function isStructFieldName(name: string): boolean {
-  return isHostStructFieldName(name) && name !== "isUnset";
+  return (
+    name.length > 0 &&
+    !name.startsWith("$") &&
+    name !== "__proto__" &&
+    name !== "prototype" &&
+    name !== "constructor" &&
+    name !== "isUnset"
+  );
 }
 
 /**

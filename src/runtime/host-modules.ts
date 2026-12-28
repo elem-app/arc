@@ -1,10 +1,21 @@
-import { cloneParameterSpec } from "../spec/host-parameters.js";
-import { validateHostModuleSpec } from "../spec/validation.js";
 import {
-  type ChannelSpec,
-  type HostModuleSpec,
-  type HostOperationSpec,
-} from "../types/spec.js";
+  cloneParameterSpec,
+  hostArcRefArgument,
+  hostValueSpec,
+  instantiateHostOperationSpec,
+} from "../spec/host-operations.js";
+import {
+  admitHostArgument,
+  type HostArgumentAdmission,
+} from "../spec/resolution.js";
+import { validateHostModuleSpec } from "../spec/validation.js";
+import type { HostCall } from "../types/ir.js";
+import { type HostModuleSpec, type HostOperationSpec } from "../types/spec.js";
+import type { PayloadValue } from "../types/value.js";
+import {
+  boundReference,
+  type ReferenceBindings,
+} from "./reference-bindings.js";
 
 /** Validates and privately clones a runtime's complete injected registry. */
 export function cloneHostModuleRegistry(
@@ -53,7 +64,57 @@ function cloneOperation(operation: HostOperationSpec): HostOperationSpec {
     kind: "operation",
     parameters: operation.parameters.map(cloneParameterSpec),
     ...(operation.returns
-      ? { returns: cloneParameterSpec(operation.returns) as ChannelSpec }
+      ? {
+          returns: cloneParameterSpec(operation.returns),
+        }
       : {}),
   };
+}
+
+/** Look up the root selected by the registered call, independently of rendered values. */
+export function boundArcRefArgument(
+  call: HostCall,
+  bindings: ReferenceBindings,
+  index: number,
+) {
+  const expression = hostArcRefArgument(call, index);
+  if (!expression) throw new Error("Missing registered ArcRef argument");
+  const target = boundReference(bindings, expression);
+  if (target.kind !== "arc") throw new Error("Expected a registered Arc root");
+  return target;
+}
+
+/** Check both the selected root identity and values in emitted or restored arguments. */
+export function admitBoundHostArgument(
+  call: HostCall,
+  operation: HostOperationSpec,
+  bindings: ReferenceBindings,
+  index: number,
+  rendered: PayloadValue,
+): HostArgumentAdmission {
+  const path = `$[${index}]`;
+  const resolved = instantiateHostOperationSpec(
+    operation.parameters[index]!,
+    (i) => boundArcRefArgument(call, bindings, i).node,
+  );
+  if (resolved.kind !== "resolved")
+    throw new Error("Unresolved registered host parameter");
+  if (resolved.spec.type === "arcRef") {
+    if (boundArcRefArgument(call, bindings, index).ref === rendered)
+      return { admitted: true };
+    return {
+      admitted: false,
+      violation: {
+        code: "invalid-host-argument",
+        path,
+        detail: "ArcRef argument differs from the registered root",
+      },
+    };
+  }
+  return admitHostArgument(
+    call.arguments[index]!,
+    rendered,
+    hostValueSpec(resolved.spec),
+    path,
+  );
 }

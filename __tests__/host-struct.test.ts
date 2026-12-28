@@ -6,6 +6,7 @@ import {
   RuntimeRegistrationError,
   toArcRef,
 } from "../src/runtime/index.js";
+import { instantiateHostOperationSpec } from "../src/spec/host-operations.js";
 import { admitHostArgument } from "../src/spec/resolution.js";
 import { validateHostModuleSpec } from "../src/spec/validation.js";
 import type {
@@ -13,9 +14,9 @@ import type {
   Document,
   HostCall,
   HostCallArgument,
+  HostFieldSpec,
   HostModuleSpec,
-  HostParameterSpec,
-  HostParameterValueSpec,
+  HostValueSpec,
   PayloadValue,
 } from "../src/types/index.js";
 import { actionProgress, EMPTY_DIALOG, startRun } from "./helpers.js";
@@ -76,6 +77,15 @@ function registrationIssues(spec: HostModuleSpec, doc: Document) {
 }
 
 describe("Struct host parameters", () => {
+  const invalidFieldNames = [
+    "",
+    "$path",
+    "__proto__",
+    "prototype",
+    "constructor",
+    "isUnset",
+  ];
+
   it("struct.hmd captures optional fields recursive composites and numeric key order", () => {
     const spec = hmd.define({
       call: (
@@ -153,7 +163,7 @@ describe("Struct host parameters", () => {
       expect(() =>
         hmd.define({ call: (_value = hmd.Struct(fields as never)) => {} }),
       ).toThrow(/Invalid host module declaration/);
-    for (const name of ["", "$path", "__proto__", "prototype", "constructor"])
+    for (const name of invalidFieldNames)
       expect(() =>
         hmd.define({
           call: (
@@ -232,7 +242,7 @@ describe("Struct host parameters", () => {
         Object.defineProperty({}, "hidden", { value: { type: "string" } }),
         { name: null },
       ].map((fields) => ({ type: "struct", fields })),
-      ...["", "$path", "__proto__", "prototype", "constructor"].map((name) => ({
+      ...invalidFieldNames.map((name) => ({
         type: "struct",
         fields: Object.fromEntries([[name, { type: "string" }]]),
       })),
@@ -331,6 +341,7 @@ describe("Struct host parameters", () => {
       '{ $path: "x" }',
       '{ prototype: "x" }',
       '{ constructor: "x" }',
+      '{ isUnset: "x" }',
       '{ ["title"]: "x" }',
       "{ ...x }",
       '{ get title() { return "x"; } }',
@@ -376,7 +387,7 @@ describe("Struct host parameters", () => {
           title: { kind: "value", value: { kind: "literal", value: [] } },
         },
       },
-      ...["", "$path", "__proto__", "prototype", "constructor"].map((name) => ({
+      ...invalidFieldNames.map((name) => ({
         kind: "object",
         value: Object.fromEntries([[name, field]]),
       })),
@@ -492,7 +503,7 @@ describe("Struct host parameters", () => {
     for (const fields of [
       { color: { type: "enum", values: ["red"] }, count: { type: "number" } },
       { count: { type: "number" }, color: { type: "enum", values: ["red"] } },
-    ] satisfies Record<string, HostParameterSpec>[]) {
+    ] satisfies Record<string, HostFieldSpec>[]) {
       const spec = normalized({ type: "struct", fields }) as HostModuleSpec;
       for (const entries of [
         "color: color, count: true",
@@ -579,7 +590,7 @@ describe("Struct host parameters", () => {
 
   it("struct.admission rejects malformed concrete fields without running getters", () => {
     const ir = argument('{ title: "x" }');
-    const spec: HostParameterValueSpec = {
+    const spec: HostValueSpec = {
       type: "struct",
       fields: {
         title: { type: "string" },
@@ -625,7 +636,7 @@ describe("Struct host parameters", () => {
   });
 
   it("struct.admission reports nested Enum finite Artifact and omission violations", () => {
-    const cases: [string, PayloadValue, HostParameterValueSpec, string][] = [
+    const cases: [string, PayloadValue, HostValueSpec, string][] = [
       [
         '{ row: { color: "red" } }',
         { row: { color: "green" } },
@@ -678,18 +689,18 @@ describe("Struct host parameters", () => {
   });
 
   it("struct.authority rejects Struct and Artifact substitutions recursively", () => {
-    const struct: HostParameterValueSpec = {
+    const struct: HostValueSpec = {
       type: "struct",
       fields: { path: { type: "string" } },
     };
-    const artifact: HostParameterValueSpec = { type: "artifact" };
+    const artifact: HostValueSpec = { type: "artifact" };
     for (const nested of [false, true])
       for (const [source, value, ownSpec, otherSpec] of [
         ['{ path: "notes/a.md" }', { path: "notes/a.md" }, struct, artifact],
         ['Artifact("notes/a.md")', { $path: "notes/a.md" }, artifact, struct],
       ] as const) {
         const wrapSource = nested ? `{ item: ${source} }` : source;
-        const wrap = (spec: HostParameterValueSpec): HostParameterValueSpec =>
+        const wrap = (spec: HostValueSpec): HostValueSpec =>
           nested ? { type: "struct", fields: { item: spec } } : spec;
         const rendered = nested ? { item: value } : value;
         expect(
@@ -733,7 +744,7 @@ describe("Struct host parameters", () => {
     expect(
       registrationIssues(spec, document(`Host.$call(${lookalike});`)),
     ).toContainEqual(expect.objectContaining({ code: "HOST_ARGUMENT_TYPE" }));
-    const destination: HostParameterValueSpec = {
+    const destination: HostValueSpec = {
       type: "struct",
       fields: { text: { type: "semanticText" } },
     };
@@ -928,4 +939,123 @@ describe("Struct host parameters", () => {
       document('Host.$call({ title: Host.call({ title: "x" }) });'),
     ).toThrow(/briefable/);
   });
+});
+
+it("admits whole record arrays through cells channels fields and restored host arguments", () => {
+  const spec = hmd.define({
+    call: (
+      _rows = hmd.Array(
+        hmd.Struct({ name: hmd.Str(), limit: hmd.Omittable(hmd.Num()) }),
+      ),
+    ) => {},
+    nested: (
+      _v = hmd.Struct({ rows: hmd.Array(hmd.Struct({ name: hmd.Str() })) }),
+    ) => {},
+  });
+  const rows = [{ name: "a" }, { name: "b" }];
+  const type = "Array(Struct({name: Str()}))";
+  for (const expr of [
+    '[{name:"a"},{name:"b"}]',
+    "rows",
+    "args.rows",
+    "box.rows",
+    "rows + []",
+    "box",
+  ]) {
+    const code = `"arc"; import Host from "host:test";
+      function Main(args = {rows: ${type}}) {
+        let rows = ${type};
+        let box = Struct({rows: ${type}});
+        rows.$set(args.rows);
+        box.$set({rows: rows});
+        Host.$${expr === "box" ? "nested" : "call"}(${expr});
+      }`;
+    const runtime = () =>
+      new Runtime({ hostModules: new Map([["test", spec]]) })
+        .add(SOURCE, JSON.parse(JSON.stringify(parse(code))))
+        .init();
+    for (const input of [rows, []]) {
+      const first = actionProgress(
+        runtime().enterArc(REF, () => EMPTY_DIALOG, { args: { rows: input } }),
+      );
+      const expected =
+        expr === "box" ? { rows: input } : expr.startsWith("[") ? rows : input;
+      expect(first.hostCalls[0]!.arguments).toEqual([expected]);
+      const saved = JSON.parse(
+        JSON.stringify(first.traversals),
+      ) as ArcTraversalSet;
+      expect(startRun(runtime(), saved, EMPTY_DIALOG).hostCalls).toEqual(
+        first.hostCalls,
+      );
+      pendingCall(saved).arguments[0] = [{ name: 1 }];
+      expect(() => startRun(runtime(), saved, EMPTY_DIALOG)).toThrow();
+    }
+  }
+  for (const field of [
+    "wrong: Str()",
+    "name: Num()",
+    "name: Str(), extra: Num()",
+  ]) {
+    expect(
+      registrationIssues(
+        spec,
+        document(`let rows = Array(Struct({${field}})); Host.$call(rows);`),
+      ),
+    ).toMatchObject([{ code: "HOST_ARGUMENT_TYPE" }]);
+  }
+});
+
+it("rejects malformed record arrays and defers field refinements to concrete admission", () => {
+  const spec = hmd.define({
+    call: (
+      _rows = hmd.Array(hmd.Struct({ name: hmd.Enum(["allowed"]) })),
+    ) => {},
+  });
+  const body =
+    'let rows=Array(Struct({name:Str()})); rows.$set([{name:"other"}]); Host.$call(rows);';
+  const result = runtimeFor(spec, body).enterArc(REF, () => EMPTY_DIALOG);
+  expect(result).toMatchObject({
+    outcome: "poisoned",
+    issues: expect.arrayContaining([
+      expect.objectContaining({ reasonCode: "invalid-host-argument" }),
+    ]),
+  });
+  const operation = spec.members.call!;
+  if (operation.kind !== "operation") throw new Error("expected operation");
+  const resolved = instantiateHostOperationSpec(
+    operation.parameters[0]!,
+    () => undefined,
+  );
+  if (resolved.kind !== "resolved" || resolved.spec.type !== "array")
+    throw new Error("expected array");
+  const rows = resolved.spec;
+  const operand = callIn(
+    document("let rows=Array(Struct({name:Str()})); Host.$call(rows);"),
+  ).arguments[0]!;
+  const getter = Object.defineProperty([], 0, {
+    enumerable: true,
+    get() {
+      throw new Error("unexpected read");
+    },
+  });
+  for (const malformed of [
+    getter,
+    Array(1),
+    Object.assign([], { extra: 1 }),
+    [{}],
+    [{ name: "other" }],
+  ]) {
+    expect(admitHostArgument(operand, malformed, rows).admitted).toBe(false);
+  }
+  expect(
+    admitHostArgument(operand, [{ name: "allowed" }, { name: "other" }], rows),
+  ).toMatchObject({ admitted: false, violation: { path: '$[1]["name"]' } });
+  expect(
+    registrationIssues(
+      spec,
+      document(
+        "let rows=Array(Struct({name:Str()})); let flag=Bool(); Host.$call(flag ? rows : 2);",
+      ),
+    ),
+  ).toContainEqual(expect.objectContaining({ code: "HOST_ARGUMENT_TYPE" }));
 });
