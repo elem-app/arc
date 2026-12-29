@@ -473,7 +473,7 @@ function Main() {
     ).not.toThrow();
   });
 
-  it("standalone calls discard a declared result and block later work", () => {
+  it("standalone calls validate a supplied result before discarding it", () => {
     const modules = new Map([["store", hmd.define({ next: () => hmd.Num() })]]);
     const runtime = new Runtime({ hostModules: modules })
       .add(
@@ -497,14 +497,23 @@ function Main() {
     expect(call.instructions).toEqual([]);
     expect(call.hostCalls).toHaveLength(1);
 
-    const instruction = progressBrief(runtime, call, {
+    const id = call.hostCalls[0]!.id;
+    const retry = progressBrief(runtime, call, {
       move: "proceed",
-      hostCalls: {
-        [call.hostCalls[0]!.id]: {
-          status: "resolved",
-          value: "ignored despite the declared Num result",
-        },
-      },
+      hostCalls: { [id]: { status: "resolved", value: "invalid" } },
+    });
+    expect(retry.issues).toContainEqual(
+      expect.objectContaining({
+        kind: "invalid-item",
+        briefId: id,
+        reasonCode: "host-call-result-type",
+      }),
+    );
+    expect(retry.hostCalls.map((item) => item.id)).toEqual([id]);
+    expect(retry.instructions).toEqual([]);
+    const instruction = progressBrief(runtime, retry, {
+      move: "proceed",
+      hostCalls: { [id]: { status: "resolved", value: 42 } },
     });
     expect(instruction.instructions.map((item) => item.text)).toEqual([
       "after call",

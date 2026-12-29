@@ -327,13 +327,6 @@ export function admitHostCallResults(
   for (const [id, report] of Object.entries(reports)) {
     const call = callsById.get(id);
     if (!call) continue;
-    if (!valueDemands.has(id)) {
-      accepted[id] =
-        "value" in report
-          ? { status: "resolved", value: clonePayloadValue(report.value) }
-          : { status: "resolved" };
-      continue;
-    }
     if (!("value" in report) || report.value === undefined) {
       accepted[id] = { status: "resolved" };
       continue;
@@ -345,10 +338,10 @@ export function admitHostCallResults(
       call,
       (ref) => entries.get(ref)?.root,
     );
-    if (!spec)
+    if (!spec && valueDemands.has(id))
       throw new Error(`Value-demanding host call ${path} has no return spec`);
-    const admission = admitValue(spec, value);
-    if (!admission.admitted) {
+    const admission = spec && admitValue(spec, value);
+    if (admission && !admission.admitted) {
       issues.push(
         buildInvalidItemIssue(
           id,

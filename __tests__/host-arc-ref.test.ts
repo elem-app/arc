@@ -217,7 +217,7 @@ it("restores direct host actions only with their bound root and complete capture
     rt.progress(valid, {
       move: "proceed",
       hostCalls: {
-        [valid.hostCalls[0]!.id]: { status: "resolved", value: false },
+        [valid.hostCalls[0]!.id]: { status: "resolved" },
       },
     }),
   ).toMatchObject({ outcome: "covered" });

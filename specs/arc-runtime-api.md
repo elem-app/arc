@@ -645,7 +645,7 @@ type HostCallReport = {
 };
 ```
 
-Report `{ status: "resolved" }` when the operation produces no value. When Arc uses the result, an absent or `undefined` value is treated as unset. Arc checks a concrete value against the declared result and rejects a mismatch as an `invalid-item` with `reasonCode: "host-call-result-type"`. The result spec determines whether `{ $path: "x" }` represents an artifact. When Arc needs only confirmation, it ignores the value after transport validation.
+Report `{ status: "resolved" }` when the operation produces no value. When Arc uses the result, an absent or `undefined` value is treated as unset. If the operation declares a return spec, Arc checks every supplied concrete value against it, regardless of whether that value is further used. A mismatch produces an `invalid-item` with `reasonCode: "host-call-result-type"`. The return spec determines whether `{ $path: "x" }` represents an artifact.
 
 Report values first pass transport sanitation. Every nested value must satisfy the durable payload-shape rules and every number must be finite. A non-finite number is rejected with `reasonCode: "host-call-non-finite-number"`; a malformed recursive shape uses `invalid-struct-value`. Each invalid item is removed from the accepted report subset, valid siblings remain accepted, and the rejected call reappears under the same id. Negative zero is accepted and represented as zero.
 
